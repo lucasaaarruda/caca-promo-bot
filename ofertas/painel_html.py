@@ -100,6 +100,7 @@ PAGINA = r"""<!doctype html>
     <h1><span class="em">🔥</span> Bot de Ofertas</h1>
     <span class="grow"></span>
     <span class="pill"><span class="dot" id="dot"></span><span id="stt">verificando…</span></span>
+    <button class="hide" id="btnReiniciarTopo" onclick="reiniciarBot()">🔄 Reiniciar bot</button>
     <button class="pri" id="btnBot" onclick="toggleBot()">Ligar bot</button>
   </header>
 
@@ -382,6 +383,7 @@ async function atualizar(){
   const b = $("#btnBot"); b.textContent = on ? "Desligar bot" : "Ligar bot";
   b.className = on ? "stop" : "pri";
   b.disabled = !on && !statusAtual.pronto;
+  $("#btnReiniciarTopo").classList.toggle("hide", !on);
   $("#a_nav").textContent = statusAtual.navegador ? "✓ Navegador instalado" : "⬇️ Instalar navegador";
   $("#a_ml").textContent = statusAtual.sessao_ml ? "✓ Login ML feito (refazer)" : "🔑 Login Mercado Livre";
 }
@@ -537,6 +539,7 @@ async function testarCanal(i){
 }
 async function reiniciarBot(){
   $("#btnReiniciar").classList.add("hide");
+  $("#btnReiniciarTopo").classList.add("hide");
   await fetch("/api/stop",{method:"POST"}); await new Promise(r=>setTimeout(r,1500));
   await fetch("/api/start",{method:"POST"}); toast("Bot reiniciado com os canais novos."); atualizar();
 }

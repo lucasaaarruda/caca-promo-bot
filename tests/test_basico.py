@@ -546,6 +546,13 @@ class CupomLinkEArCondicionado(unittest.TestCase):
         self.assertIn("Preço com cupom do ML", o.extra)
         self.assertIn("Cupom extra: 5% OFF", o.extra)
 
+    def test_ml_ignora_card_patrocinado_com_link_de_rastreamento(self):
+        from bs4 import BeautifulSoup
+        from ofertas.sources.mercadolivre import _parse_card
+        html = ('<div class="poly-card"><a class="poly-component__title" '
+                'href="https://click1.mercadolivre.com.br/mclics/clicks/external/MLB/count?x=1">Produto Patrocinado</a></div>')
+        self.assertIsNone(_parse_card(BeautifulSoup(html, "lxml").select_one("div.poly-card")))
+
     def test_nicho_ar_condicionado(self):
         from ofertas.nichos import catalogo, relevante
         for t in ["Ar Condicionado Split Elgin Eco Inverter 12000 Btu", "Ar-Condicionado Portátil Philco 10000 BTUs",

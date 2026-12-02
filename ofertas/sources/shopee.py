@@ -45,8 +45,14 @@ def _chamar(query: str) -> dict:
     r = requests.post(ENDPOINT, data=payload, headers=headers, timeout=30)
     r.raise_for_status()
     dados = r.json()
-    if dados.get("errors"):
-        raise RuntimeError(f"Shopee API: {dados['errors']}")
+    erros = dados.get("errors")
+    if erros:
+        # code 10000 = "System Error": instabilidade passageira do lado da Shopee (acontece mais com
+        # termos de busca obscuros); não adianta tratar como falha nossa, só não acha nada nessa rodada
+        if all((e.get("extensions") or {}).get("code") == 10000 for e in erros):
+            log.info("Shopee: erro de sistema transitório (code 10000) — tratando como 0 resultados")
+            return {}
+        raise RuntimeError(f"Shopee API: {erros}")
     return dados.get("data") or {}
 
 

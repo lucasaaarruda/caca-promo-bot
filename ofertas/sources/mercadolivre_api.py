@@ -32,6 +32,8 @@ PAUSA = 0.3               # entre chamadas
 _token = {"valor": None, "expira": 0.0}
 _cache: dict[str, tuple[float, Oferta | None]] = {}   # id do produto -> (quando, oferta ou None se sem vendedor)
 _rodizio = 0
+_ITEMS_BLOQUEADO_SEGUNDOS = 3600  # ML às vezes bloqueia /products/{id}/items (PolicyAgent) para todo produto;
+_items_bloqueado_ate = 0.0        # nesse caso não adianta martelar a cada produto: pausa 1h em vez de repetir o erro
 
 _RE_ID = re.compile(r"MLB-?(\d{6,})")
 
@@ -220,16 +222,27 @@ def oferta_de_catalogo(prod: dict, item: dict, categoria: str | None = None, cam
 
 def produto_para_oferta(pid: str, categoria: str | None = None, campeao: bool = False) -> Oferta | None:
     """Oferta atual de um produto de catálogo, ou None (sem vendedor ativo, inativo...). Usa cache de 2h."""
+    global _items_bloqueado_ate
     agora = time.time()
     acerto = _cache.get(pid)
     if acerto and agora - acerto[0] < TTL:
         o = acerto[1]
         return replace(o, categoria=categoria or o.categoria, mais_vendido=campeao or o.mais_vendido) if o else None
+    if agora < _items_bloqueado_ate:
+        return None  # ML bloqueou /products/{id}/items agora há pouco: não insiste até o cooldown passar
     oferta = None
     prod = _get_ou_none(f"/products/{pid}")
     if prod and prod.get("status", "active") == "active":
         time.sleep(PAUSA)
-        item = _melhor_oferta(_get_ou_none(f"/products/{pid}/items"))
+        try:
+            itens = _get_ou_none(f"/products/{pid}/items")
+        except RuntimeError as e:
+            if "PA_UNAUTHORIZED_RESULT_FROM_POLICIES" in str(e):
+                _items_bloqueado_ate = agora + _ITEMS_BLOQUEADO_SEGUNDOS
+                log.error("API do ML bloqueou /products/{id}/items (PolicyAgent) — pausando a consulta por 1h: %s", e)
+                return None
+            raise
+        item = _melhor_oferta(itens)
         oferta = oferta_de_catalogo(prod, item, categoria, campeao) if item else None
     _cache[pid] = (agora, oferta)
     return oferta

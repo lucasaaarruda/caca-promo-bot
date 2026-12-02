@@ -167,6 +167,8 @@ def _parse_card(card) -> Oferta | None:
     a = card.select_one("a.poly-component__title")
     if not (a and a.get("href")):
         return None
+    if "/mclics/" in a["href"]:
+        return None  # patrocinado: href é link de rastreamento de clique, não o produto — createLink recusa
     titulo = a.get_text(strip=True)
     url = a["href"].split("#")[0].split("?")[0]
 

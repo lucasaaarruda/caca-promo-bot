@@ -242,8 +242,8 @@ async def _job_ciclo(ctx: ContextTypes.DEFAULT_TYPE):
 
 
 async def _avisar_online(app: Application) -> None:
-    nomes = ", ".join(c.rotulo for c in config.canais) or "nenhum canal ativo"
-    await pipeline.avisar_dono(app.bot, f"🟢 Bot online. Canais: {nomes}", repetir_apos_h=0)
+    nomes = "\n".join(c.rotulo for c in config.canais) or "nenhum canal ativo"
+    await pipeline.avisar_dono(app.bot, f"🟢 Bot online. Canais:\n{nomes}", repetir_apos_h=0)
 
 
 async def _erro(update, ctx: ContextTypes.DEFAULT_TYPE):

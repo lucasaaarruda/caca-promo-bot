@@ -21,7 +21,8 @@ log = logging.getLogger("ofertas.whatsapp")
 
 ARQ = DATA_DIR / "whatsapp.json"
 TENTATIVAS = 3  # queda de rede momentânea: tenta de novo em vez de perder o post
-TIMEOUT = 30
+TIMEOUT = 60  # grupo novo: o Baileys (por trás da Evolution API) pode levar ~25-30s só pra configurar a
+              # sessão de criptografia com os participantes antes de mandar a primeira mensagem a eles
 _CAMPOS = ("base_url", "instance", "apikey")
 
 
