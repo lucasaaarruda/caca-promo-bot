@@ -14,12 +14,13 @@ from telegram.error import NetworkError, TimedOut
 
 from . import db, whatsapp
 from .canais import Canal
-from .nichos import (aceita_amazon_global, dias_sem_repetir, exige_loja_confiavel, parametros_diversidade, prioritaria,
-                     relevante, tipo_de)
+from .nichos import (aceita_amazon_global, dias_sem_repetir, exige_loja_confiavel, parametros_diversidade,
+                     parcelamento_minimo_por_tipo, preco_maximo_por_tipo, prioritaria, relevante, tipo_de)
 from .config import config, dentro_do_horario
 from .models import Oferta
 from .sources import amazon, mercadolivre, mercadolivre_api, shopee
 from .telegram_poster import postar_oferta
+from .utils import parse_parcelas
 
 log = logging.getLogger("ofertas.pipeline")
 DIAS_SIMILAR = 7  # não repete o mesmo produto (mesmo de outro vendedor, com outro título) no canal por este tempo
@@ -111,6 +112,8 @@ def filtrar(ofertas: list[Oferta], canal: Canal | None = None, motivos: Counter 
     dias_nicho = dias_sem_repetir(nichos)  # nicho de catálogo pequeno (ar condicionado) repete antes
     dias = dias_nicho or max(DIAS_SIMILAR, config.nao_repetir_dias)
     recentes = [(_nucleo(t), p) for t, p in db.produtos_recentes(canal_id, dias)]
+    tetos_tipo = preco_maximo_por_tipo(nichos)
+    parcelas_min_tipo = parcelamento_minimo_por_tipo(nichos)
     aprovadas = []
     for o in ofertas:
         if not o.titulo:
@@ -121,6 +124,16 @@ def filtrar(ofertas: list[Oferta], canal: Canal | None = None, motivos: Counter 
         if not relevante(o.titulo, nichos, palavras, excluir, o.categoria):
             no("fora_do_nicho")
             continue
+        if tetos_tipo or parcelas_min_tipo:
+            tipo, _ = tipo_de(o.titulo, nichos)
+            teto = tetos_tipo.get(tipo)
+            if teto and o.preco > teto:
+                no("preco_acima_do_teto_do_tipo")
+                continue  # ex.: PS5 só abaixo de R$ 4.000
+            minimo = parcelas_min_tipo.get(tipo)
+            if minimo and (parse_parcelas(o.extra) or 0) < minimo:
+                no("sem_parcelamento_minimo")
+                continue  # ex.: PS5 só com 12x sem juros disponível
         if exige_loja and not _loja_aceita(o, canal):
             no("vendedor_nao_verificado")
             continue  # só vendedor verificado (loja oficial)
@@ -439,6 +452,20 @@ def _tag_amazon(url: str, tag: str) -> str:
     return re.sub(r"([?&]tag=)[^&#]+", lambda m: m.group(1) + tag, url) if tag else url
 
 
+def _aplicar_cupom_canal(o: Oferta, c: Canal) -> Oferta:
+    """Cupom fixo do canal (digitado à mão no painel, ex.: um código válido para toda a categoria que
+    o dono descobriu em outro grupo): entra no post do ML que não trouxe cupom próprio. Se o canal também
+    informou quanto esse cupom desconta, o preço do post já sai com o cupom aplicado (como os grupos de
+    referência fazem) — sem isso, o preço mostrado seria o de antes do cupom, mais caro que o real."""
+    if not (c.cupom and o.plataforma == "mercadolivre" and not o.cupom):
+        return o
+    if c.cupom_desconto and o.preco:
+        preco_antes = o.preco
+        preco_com_cupom = round(preco_antes * (1 - c.cupom_desconto / 100), 2)
+        return replace(o, cupom=c.cupom, preco=preco_com_cupom, preco_original=o.preco_original or preco_antes)
+    return replace(o, cupom=c.cupom)
+
+
 LOTE = 3  # ofertas por canal em cada passada (o ML gera os links do lote de uma vez só)
 
 
@@ -568,10 +595,10 @@ async def executar_ciclo(bot: Bot) -> int:
             chave = f"{c.id}|{o.uid}"
             db.registrar(o, c.id)  # antes de postar: se o processo cair no meio, não reposta
             try:
-                extras = {"cupom": c.cupom} if c.cupom and o.plataforma == "mercadolivre" and not o.cupom else {}
-                o_final = replace(o, url_afiliado=link, **extras)
-                await postar_oferta(bot, o_final, c.chat_id)
-                if c.whatsapp_grupo and whatsapp.configurado():
+                o_final = replace(_aplicar_cupom_canal(o, c), url_afiliado=link)
+                if c.telegram_ativo:
+                    await postar_oferta(bot, o_final, c.chat_id)
+                if c.whatsapp_grupo and c.whatsapp_ativo and whatsapp.configurado():
                     try:
                         await asyncio.to_thread(whatsapp.postar_oferta, o_final, c.whatsapp_grupo)
                     except Exception as e:

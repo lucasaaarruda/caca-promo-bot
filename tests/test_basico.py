@@ -463,6 +463,48 @@ class Concordancia(unittest.TestCase):
         self.assertEqual(_pl(2, "rodada", "rodadas"), "rodadas")
 
 
+class CupomFixoDoCanalAplicadoAoPreco(unittest.TestCase):
+    def test_cupom_sem_desconto_so_mostra_o_codigo(self):
+        from ofertas.canais import Canal
+        from ofertas.pipeline import _aplicar_cupom_canal
+        canal = Canal(id="c", nome="C", chat_id="-1", cupom="MENOSPRATECH")
+        o = Oferta("mercadolivre", "m1", "Ar Condicionado X", "u", preco=3399.0, preco_original=5959.0)
+        r = _aplicar_cupom_canal(o, canal)
+        self.assertEqual((r.cupom, r.preco, r.preco_original), ("MENOSPRATECH", 3399.0, 5959.0))
+
+    def test_cupom_com_desconto_recalcula_o_preco(self):
+        from ofertas.canais import Canal
+        from ofertas.pipeline import _aplicar_cupom_canal
+        canal = Canal(id="c", nome="C", chat_id="-1", cupom="MENOSPRATECH", cupom_desconto=10)
+        o = Oferta("mercadolivre", "m1", "Ar Condicionado X", "u", preco=3399.0, preco_original=5959.0)
+        r = _aplicar_cupom_canal(o, canal)
+        self.assertEqual((r.cupom, r.preco, r.preco_original), ("MENOSPRATECH", 3059.1, 5959.0))
+
+    def test_cupom_com_desconto_sem_preco_de_usa_o_preco_antes_do_cupom_como_de(self):
+        from ofertas.canais import Canal
+        from ofertas.pipeline import _aplicar_cupom_canal
+        canal = Canal(id="c", nome="C", chat_id="-1", cupom="OFERTAS", cupom_desconto=20)
+        o = Oferta("mercadolivre", "m2", "Produto Y", "u", preco=100.0)
+        r = _aplicar_cupom_canal(o, canal)
+        self.assertEqual((r.preco, r.preco_original), (80.0, 100.0))
+
+    def test_nao_sobrescreve_cupom_proprio_da_oferta(self):
+        from ofertas.canais import Canal
+        from ofertas.pipeline import _aplicar_cupom_canal
+        canal = Canal(id="c", nome="C", chat_id="-1", cupom="DOCANAL", cupom_desconto=50)
+        o = Oferta("mercadolivre", "m3", "Produto Z", "u", preco=100.0, cupom="DOPRODUTO")
+        r = _aplicar_cupom_canal(o, canal)
+        self.assertEqual((r.cupom, r.preco), ("DOPRODUTO", 100.0))
+
+    def test_so_vale_para_mercadolivre(self):
+        from ofertas.canais import Canal
+        from ofertas.pipeline import _aplicar_cupom_canal
+        canal = Canal(id="c", nome="C", chat_id="-1", cupom="OFERTAS", cupom_desconto=10)
+        o = Oferta("amazon", "a1", "Produto W", "u", preco=100.0)
+        r = _aplicar_cupom_canal(o, canal)
+        self.assertEqual((r.cupom, r.preco), (None, 100.0))
+
+
 class CupomLinkEArCondicionado(unittest.TestCase):
     def test_extrai_cupom_digitado(self):
         from ofertas.utils import extrair_cupom
@@ -513,6 +555,55 @@ class CupomLinkEArCondicionado(unittest.TestCase):
             self.assertFalse(relevante(t, ["arcondicionado"]), t)
         self.assertTrue(relevante("qualquer", ["arcondicionado"], categoria="MLB1646"))      # categoria do ML já prova
         self.assertEqual({n["chave"]: n["desconto_sugerido"] for n in catalogo()}["arcondicionado"], 10)
+
+
+class PS5EGTA6(unittest.TestCase):
+    def test_nicho_so_aceita_console_e_gta_vi(self):
+        from ofertas.nichos import relevante
+        ok = ["Console PlayStation 5 Edição Slim Digital 825GB Novo Lacrado",
+              "Console PlayStation 5 Slim Digital 825GB com controle Dualsense - Sony",
+              "Console Sony PlayStation 5, SSD 825GB, Controle Sem Fio DualSense 2 Jogos Digitais, Edição Digital",
+              "Console PlayStation®5 Slim Digital 825GB – Pacote ASTRO BOT e Gran Turismo 7",
+              "Console PlayStation5 Slim Disk - Pacote ASTRO BOT e Gran Turismo 7",
+              "GTA VI Edição Padrão PS5", "Grand Theft Auto VI - PlayStation 5!",
+              "Jogo Grand Theft Auto VI Edição Standard - PS5", "Jogo GTA VI (GTA 6) PS5 - Code in Box Pré-venda"]
+        fora = ["Jogo Spider-Man 2 PS5", "Capa Case Rígida Console Ps5 Slim Protetora",
+                "Controle PS5 Dualsense Midnight Black Preto Sem Fio Sony Original Lacrado",
+                "Base de Carregamento do Dualsense - PlayStation 5", "Headset Gamer para PS5",
+                "Assinatura PS Plus 12 Meses", "Camiseta Estampada GTA Vice City",
+                "Sony Playstation 4 Ps4 Slim 500gb +2 Controles + Jogo",
+                "Reprodutor remoto PlayStation Portal Midnight Black"]
+        for t in ok:
+            self.assertTrue(relevante(t, ["ps5_gta6"]), t)
+        for t in fora:
+            self.assertFalse(relevante(t, ["ps5_gta6"]), t)
+
+    def test_tipo_de_distingue_console_e_jogo(self):
+        from ofertas.nichos import tipo_de
+        self.assertEqual(tipo_de("Console PlayStation 5 Slim Digital 825GB", ["ps5_gta6"])[0], "ps5")
+        self.assertEqual(tipo_de("GTA VI Edição Padrão PS5", ["ps5_gta6"])[0], "gta6")
+
+    def test_ps5_so_passa_abaixo_de_4000_e_com_12x(self):
+        from ofertas.canais import Canal
+        canal = Canal(id="consoles", nome="Consoles", chat_id="-1", nichos=["ps5_gta6"])
+        caro = Oferta("mercadolivre", "p1", "Console PlayStation 5 Slim Digital 825GB", "u", preco=4500,
+                      extra="💳 12x de R$ 375,00 sem juros")
+        sem_parcelamento = Oferta("mercadolivre", "p2", "Console PlayStation 5 Slim Digital 825GB", "u", preco=3700,
+                                  extra="💳 6x de R$ 616,66 sem juros")
+        bom = Oferta("mercadolivre", "p3", "Console PlayStation 5 Slim Digital 825GB", "u", preco=3648,
+                     extra="💳 12x de R$ 304,00 sem juros", loja_confiavel=True)
+        with mock.patch.object(config, "desconto_minimo", 0), mock.patch.object(pipeline.db, "ja_postada", return_value=False):
+            ids = [o.id_produto for o in pipeline.filtrar([caro, sem_parcelamento, bom], canal)]
+        self.assertEqual(ids, ["p3"])
+
+    def test_gta6_so_passa_abaixo_do_teto_de_referencia(self):
+        from ofertas.canais import Canal
+        canal = Canal(id="consoles", nome="Consoles", chat_id="-1", nichos=["ps5_gta6"])
+        caro = Oferta("amazon", "g1", "GTA VI Edição Padrão PS5", "u", preco=450)
+        bom = Oferta("amazon", "g2", "GTA VI Edição Padrão PS5", "u", preco=299, loja_confiavel=True)
+        with mock.patch.object(config, "desconto_minimo", 0), mock.patch.object(pipeline.db, "ja_postada", return_value=False):
+            ids = [o.id_produto for o in pipeline.filtrar([caro, bom], canal)]
+        self.assertEqual(ids, ["g2"])
 
 
 class CoberturaEEnvio(unittest.TestCase):

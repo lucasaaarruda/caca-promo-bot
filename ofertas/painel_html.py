@@ -85,6 +85,7 @@ PAGINA = r"""<!doctype html>
   .canal .acoes button{padding:6px 10px;font-size:13px}
   .badge{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:99px;margin:2px 4px 0 0;
          background:var(--card2);border:1px solid var(--bd)}
+  .badge.off{background:color-mix(in srgb,var(--warn) 18%,transparent);border-color:var(--warn)}
   .form-canal{margin-top:16px;padding:16px;border:1px dashed var(--ac);border-radius:12px}
   .form-canal h3{margin:0 0 12px;font-size:15px}
   a{color:var(--ac2)}
@@ -171,12 +172,28 @@ PAGINA = r"""<!doctype html>
         <div class="fld" style="flex:1"><label>Etiqueta do ML só deste canal <span class="muted">(opcional)</span></label><input id="c_mletq" placeholder="Ex.: automotivo"></div>
         <div class="fld" style="flex:1"><label>Tag da Amazon só deste canal <span class="muted">(opcional)</span></label><input id="c_amztag" placeholder="Ex.: seusite-auto-20"></div>
       </div>
-      <div class="fld"><label>Cupom do ML deste canal <span class="muted">(opcional)</span></label><input id="c_cupom" placeholder="Ex.: OFERTAS"></div>
+      <div class="row2">
+        <div class="fld" style="flex:1"><label>Cupom do ML deste canal <span class="muted">(opcional)</span></label><input id="c_cupom" placeholder="Ex.: OFERTAS"></div>
+        <div class="fld" style="flex:1"><label>Desconto do cupom acima (%) <span class="muted">(opcional)</span></label><input id="c_cupom_desc" type="number" min="0" max="90" placeholder="Ex.: 10"></div>
+      </div>
+      <div class="help" style="margin:-6px 0 14px">
+        Sem o desconto do cupom, o post mostra o código mas o preço fica o de antes de aplicá-lo. Preenchendo
+        o %, o preço do post já sai <b>com o cupom aplicado</b> — descubra o valor certo testando o código você mesmo no ML.
+      </div>
       <div class="fld">
         <label>Grupo do WhatsApp <span class="muted">(opcional — JID, termina em @g.us)</span></label>
         <input id="c_wpp" placeholder="Ex.: 120363012345678901@g.us">
         <div class="help">Configure a Evolution API no card "WhatsApp" abaixo primeiro. O ID do grupo
           aparece nos logs da Evolution API depois que o número (já conectado) participar dele uma vez.</div>
+      </div>
+      <div class="fld">
+        <label><input type="checkbox" id="c_telegram_ativo" style="width:auto;margin-right:6px">Postar no Telegram</label>
+        <div class="help">Desmarque se este canal deve postar <b>só no WhatsApp</b> (o ID do canal do Telegram continua
+          salvo, só não recebe mais posts). Também dá pra ligar/desligar rápido pela lista de canais, sem abrir este formulário.</div>
+      </div>
+      <div class="fld">
+        <label><input type="checkbox" id="c_whatsapp_ativo" style="width:auto;margin-right:6px">Postar no WhatsApp</label>
+        <div class="help">Desmarque pra pausar só o envio ao grupo do WhatsApp (sem apagar o JID salvo acima).</div>
       </div>
       <div class="help" style="margin:-6px 0 14px">
         Com etiqueta/tag própria, o painel de afiliados do ML e da Amazon mostra cliques e comissões de cada canal
@@ -401,7 +418,10 @@ function desenharCanais(){
       + (c.palavras.length ? `<span class="badge">🔤 ${c.palavras.length} palavra(s)-chave</span>` : "")
       + (c.aceitar_sem_desconto ? `<span class="badge">🏷 aceita produto sem desconto</span>` : "")
       + (c.ml_etiqueta || c.amazon_tag ? `<span class="badge">📈 medido em separado</span>` : "")
-      + (c.whatsapp_grupo ? `<span class="badge">📱 também no WhatsApp</span>` : "")
+      + (c.whatsapp_grupo && c.telegram_ativo!==false ? `<span class="badge">📱 também no WhatsApp</span>` : "")
+      + (c.whatsapp_grupo && c.telegram_ativo===false ? `<span class="badge">📱 só no WhatsApp (Telegram desligado)</span>` : "")
+      + (c.telegram_ativo===false ? `<span class="badge off">📵 Telegram pausado</span>` : "")
+      + (c.whatsapp_grupo && c.whatsapp_ativo===false ? `<span class="badge off">📵 WhatsApp pausado</span>` : "")
       + (c.aceitar_lider ? `<span class="badge">🏅 aceita MercadoLíder</span>` : "")
       + (!c.nichos.length && !c.palavras.length ? `<span class="badge">⚠️ sem filtro: posta de tudo</span>` : "");
     return `<div class="canal ${c.ativo?'':'off'}">
@@ -412,6 +432,8 @@ function desenharCanais(){
         <button onclick="testarCanal(${i})">📨 Testar</button>
         <button onclick="editarCanal(${i})">✏️ Editar</button>
         <button onclick="alternarCanal(${i})">${c.ativo?'⏸ Pausar':'▶️ Ativar'}</button>
+        <button onclick="alternarTelegram(${i})">${c.telegram_ativo!==false?'📵 Pausar Telegram':'▶️ Ativar Telegram'}</button>
+        ${c.whatsapp_grupo ? `<button onclick="alternarWhatsapp(${i})">${c.whatsapp_ativo!==false?'📵 Pausar WhatsApp':'▶️ Ativar WhatsApp'}</button>` : ""}
         <button onclick="excluirCanal(${i})">🗑</button>
       </div></div>`;
   }).join("");
@@ -445,14 +467,17 @@ function abrirForm(c, idx){
   $("#c_semdesc").checked = !!c.aceitar_sem_desconto;
   $("#c_lider").checked = !!c.aceitar_lider;
   $("#c_mletq").value = c.ml_etiqueta || ""; $("#c_amztag").value = c.amazon_tag || ""; $("#c_cupom").value = c.cupom || "";
+  $("#c_cupom_desc").value = c.cupom_desconto || "";
   $("#c_wpp").value = c.whatsapp_grupo || "";
+  $("#c_telegram_ativo").checked = c.telegram_ativo !== false;
+  $("#c_whatsapp_ativo").checked = c.whatsapp_ativo !== false;
   NICHOS_SEL = new Set(c.nichos); desenharNichos();
   $("#idsBoxCanal").classList.add("hide");
   $("#formCanal").classList.remove("hide");
   $("#formCanal").scrollIntoView({behavior:"smooth", block:"center"});
 }
 function novoCanal(){
-  abrirForm({emoji:"📢",nome:"",chat_id:"",nichos:[],palavras:[],excluir:[],desconto_minimo:null,max_posts_por_ciclo:null,ativo:true}, -1);
+  abrirForm({emoji:"📢",nome:"",chat_id:"",nichos:[],palavras:[],excluir:[],desconto_minimo:null,max_posts_por_ciclo:null,ativo:true,whatsapp_grupo:"",telegram_ativo:true,whatsapp_ativo:true}, -1);
 }
 function editarCanal(i){ abrirForm(CANAIS[i], i); }
 function fecharForm(){ $("#formCanal").classList.add("hide"); EDITANDO = -1; }
@@ -479,7 +504,10 @@ async function salvarCanal(){
     aceitar_sem_desconto: $("#c_semdesc").checked,
     aceitar_lider: $("#c_lider").checked,
     ml_etiqueta: $("#c_mletq").value.trim(), amazon_tag: $("#c_amztag").value.trim(), cupom: $("#c_cupom").value.trim(),
+    cupom_desconto: num($("#c_cupom_desc").value) || 0,
     whatsapp_grupo: $("#c_wpp").value.trim(),
+    telegram_ativo: $("#c_telegram_ativo").checked,
+    whatsapp_ativo: $("#c_whatsapp_ativo").checked,
   };
   if(!c.nome || !c.chat_id){ toast("Preencha o nome e o ID do canal.", true); return; }
   if(!c.nichos.length && !c.palavras.length &&
@@ -490,6 +518,14 @@ async function salvarCanal(){
 }
 
 async function alternarCanal(i){ CANAIS[i].ativo = !CANAIS[i].ativo; await gravarCanais(CANAIS[i].ativo ? "Canal ativado." : "Canal pausado."); }
+async function alternarTelegram(i){
+  CANAIS[i].telegram_ativo = CANAIS[i].telegram_ativo === false;
+  await gravarCanais(CANAIS[i].telegram_ativo ? "Telegram ativado." : "Telegram pausado.");
+}
+async function alternarWhatsapp(i){
+  CANAIS[i].whatsapp_ativo = CANAIS[i].whatsapp_ativo === false;
+  await gravarCanais(CANAIS[i].whatsapp_ativo ? "WhatsApp ativado." : "WhatsApp pausado.");
+}
 async function excluirCanal(i){
   if(!confirm(`Excluir o canal "${CANAIS[i].nome}"? (O canal no Telegram não é afetado; só o bot deixa de postar nele.)`)) return;
   CANAIS.splice(i,1); await gravarCanais("Canal excluído.");

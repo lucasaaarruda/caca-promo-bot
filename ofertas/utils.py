@@ -50,6 +50,15 @@ def parse_nota(texto: str | None) -> float | None:
     return n if 0 < n <= 5 else None
 
 
+def parse_parcelas(texto: str | None) -> int | None:
+    """Maior nº de parcelas SEM JUROS citado no texto ("💳 12x de R$ 300,00 sem juros" -> 12)."""
+    melhor = None
+    for m in re.finditer(r"(\d{1,2})x[^·\n]*sem juros", texto or "", re.I):
+        n = int(m.group(1))
+        melhor = n if melhor is None else max(melhor, n)
+    return melhor
+
+
 def extrair_cupom(texto: str | None) -> str | None:
     """"link ... cupom DIADACRIANCA" -> "DIADACRIANCA". Só aceita código em MAIÚSCULAS ou com número,
     para "cupom de 10%" não virar código."""

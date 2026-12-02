@@ -29,10 +29,13 @@ class Canal:
     aceitar_sem_desconto: bool = False  # posta produto sem desconto listado se muito vendido e bem avaliado
     ml_etiqueta: str = ""    # etiqueta do Linkbuilder só deste canal (vazio = a do .env): mede o nicho no ML
     cupom: str = ""          # código de cupom fixo deste canal: entra nos posts do ML que não trazem cupom próprio
+    cupom_desconto: int = 0  # % que o cupom acima desconta (0 = só mostra o código, sem recalcular o preço)
     amazon_tag: str = ""     # tag de associado só deste canal (vazio = a do .env): mede o nicho na Amazon
     aceitar_loja_comum: bool = False  # True = este canal aceita vendedor comum (ignora exigir_loja_oficial; perfumes nunca)
     aceitar_lider: bool = False  # True = aceita também MercadoLíder Platinum / Loja Indicada bem avaliada (não só loja oficial)
     whatsapp_grupo: str = ""  # JID do grupo/canal do WhatsApp (ex.: "120363...@g.us"); vazio = não posta lá
+    telegram_ativo: bool = True  # False = não posta no Telegram deste canal (só no WhatsApp, se configurado)
+    whatsapp_ativo: bool = True  # False = não posta no WhatsApp deste canal mesmo com whatsapp_grupo configurado
 
     @property
     def rotulo(self) -> str:
@@ -56,7 +59,7 @@ def _lista(v) -> list[str]:
 
 
 def _de_dict(d: dict) -> Canal:
-    dm, mp = d.get("desconto_minimo"), d.get("max_posts_por_ciclo")
+    dm, mp, cd = d.get("desconto_minimo"), d.get("max_posts_por_ciclo"), d.get("cupom_desconto")
     return Canal(
         id=str(d.get("id") or _slug(d.get("nome", ""))), nome=str(d.get("nome", "")).strip(),
         chat_id=str(d.get("chat_id", "")).strip(), emoji=str(d.get("emoji") or "📢").strip(),
@@ -68,9 +71,12 @@ def _de_dict(d: dict) -> Canal:
         ml_etiqueta=str(d.get("ml_etiqueta") or "").strip(),
         amazon_tag=str(d.get("amazon_tag") or "").strip(),
         cupom=str(d.get("cupom") or "").strip().upper(),
+        cupom_desconto=int(cd) if cd not in (None, "") else 0,
         aceitar_loja_comum=bool(d.get("aceitar_loja_comum", False)),
         aceitar_lider=bool(d.get("aceitar_lider", False)),
         whatsapp_grupo=str(d.get("whatsapp_grupo") or "").strip(),
+        telegram_ativo=bool(d.get("telegram_ativo", True)),
+        whatsapp_ativo=bool(d.get("whatsapp_ativo", True)),
     )
 
 

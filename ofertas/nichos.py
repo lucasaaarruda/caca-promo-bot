@@ -567,6 +567,48 @@ NICHOS: dict[str, dict] = {
         "nao_repetir_dias": 3,
         "desconto_sugerido": 10,  # ar condicionado raramente passa de 25% de desconto
     },
+    "ps5_gta6": {
+        "emoji": "🎮", "nome": "PS5 e GTA VI",
+        # catálogo propositalmente estreito: SÓ o console PS5 e o jogo GTA VI, nada de outros jogos/acessórios
+        "ml": {"MLB1144": "Games"},
+        "ml_buscas": ["console playstation 5 slim", "console playstation 5 digital", "playstation 5 825gb",
+                      "ps5 slim 1tb", "console ps5 com dualsense", "gta vi", "gta 6", "grand theft auto vi"],
+        "amazon_dep": {"videogames": "Games"},
+        "amazon_buscas": ["console playstation 5", "playstation 5 slim", "playstation 5 digital", "gta vi",
+                          "grand theft auto vi"],
+        "shopee": ["console playstation 5", "playstation 5 slim", "ps5 slim", "gta vi", "grand theft auto vi"],
+        # frases compostas, nunca "ps5" sozinho: um jogo qualquer de PS5 ("Spider-Man 2 PS5") não pode entrar,
+        # só o CONSOLE (frase com "console"/"slim"/"pro"/"digital"/capacidade) e o jogo GTA VI
+        "termos": ["console playstation 5", "console ps5", "console sony playstation 5", "sony playstation 5",
+                   "playstation 5 slim", "playstation 5 edicao slim", "playstation 5 digital", "playstation 5 pro",
+                   "playstation 5 standard", "playstation5 slim", "ps5 slim", "ps5 pro", "ps5 standard", "ps5 digital",
+                   "ps5 825gb", "playstation 5 825gb", "ps5 1tb", "playstation 5 1tb", "ps5 2tb", "console ps5 slim",
+                   "gta vi", "gta 6", "gta6", "grand theft auto vi", "grand theft auto 6"],
+        # acessório, assinatura ou outro console/jogo que mencione "ps5"/"gta" de passagem não é o que o canal quer
+        "excluir": ["capa", "case", "skin", "pelicula", "adesivo", "suporte", "base de carregamento",
+                    "carregador de controle", "cooler", "ventoinha", "protetor", "protetora", "bolsa", "mala",
+                    "estante", "placa frontal", "gabinete frontal", "joystick", "grip", "headset", "fone", "volante",
+                    "camiseta", "boneco", "action figure", "funko", "poster", "caneca", "chaveiro", "mousepad",
+                    "quadro decorativo", "codigo de jogo", "chave de ativacao", "cartao psn", "gift card",
+                    "assinatura", "ps plus", "playstation plus", "ps4", "ps3", "xbox", "nintendo", "livro", "guia",
+                    "estrategia"],
+        "exigir_loja_confiavel": True,  # item caro e visado por golpe: só vendedor verificável
+        # PS5 só entra abaixo de R$ 4.000 e com 12x sem juros disponível; o teto do GTA VI é uma referência de
+        # mercado que PRECISA ser atualizada à mão conforme o preço do jogo se estabilizar (editar aqui no código)
+        "preco_maximo_por_tipo": {"ps5": 4000, "gta6": 400},
+        "parcelamento_minimo_por_tipo": {"ps5": 12},
+        "diversidade": False,  # catálogo pequeno de propósito: não faz sentido espaçar por tipo/família
+        "nao_repetir_dias": 2,
+        "tipos": [
+            ("ps5", "console", ["console playstation 5", "console ps5", "console sony playstation 5",
+                                 "sony playstation 5", "playstation 5 slim", "playstation 5 edicao slim",
+                                 "playstation 5 digital", "playstation 5 pro", "playstation 5 standard",
+                                 "playstation5 slim", "ps5 slim", "ps5 pro", "ps5 standard", "ps5 digital",
+                                 "ps5 825gb", "playstation 5 825gb", "ps5 1tb", "playstation 5 1tb", "ps5 2tb",
+                                 "console ps5 slim"]),
+            ("gta6", "jogo", ["gta vi", "gta 6", "gta6", "grand theft auto vi", "grand theft auto 6"]),
+        ],
+    },
     "livros": {
         "emoji": "📚", "nome": "Livros",
         "ml": {"MLB1196": "Livros, Revistas e Comics"},
@@ -611,6 +653,22 @@ def prioritaria(titulo: str, chaves: list[str]) -> bool:
         if p and any(_casa(m, t) for m in p["marcas"]) and any(_casa(x, t) for x in p["produtos"]):
             return True
     return False
+
+
+def preco_maximo_por_tipo(chaves: list[str]) -> dict[str, float]:
+    """Teto de preço por TIPO de produto do canal (ex.: PS5 só abaixo de R$ 4.000), quando o nicho define."""
+    d: dict[str, float] = {}
+    for c in chaves:
+        d.update(NICHOS.get(c, {}).get("preco_maximo_por_tipo", {}))
+    return d
+
+
+def parcelamento_minimo_por_tipo(chaves: list[str]) -> dict[str, int]:
+    """Nº mínimo de parcelas sem juros exigido por TIPO (ex.: PS5 só entra com 12x sem juros disponível)."""
+    d: dict[str, int] = {}
+    for c in chaves:
+        d.update(NICHOS.get(c, {}).get("parcelamento_minimo_por_tipo", {}))
+    return d
 
 
 def aceita_amazon_global(chaves: list[str]) -> bool:
