@@ -62,6 +62,15 @@ def cmd_servico(_):
     raise SystemExit(servico.executar())
 
 
+def cmd_analise_semanal(args):
+    from . import analise_semanal
+    if args.acao == "instalar":
+        ok, msg = analise_semanal.instalar()
+        print("✅ Análise semanal agendada (domingo 23:55)." if ok else f"❌ Não consegui agendar: {msg}")
+        return
+    raise SystemExit(analise_semanal.executar())
+
+
 def cmd_autostart(args):
     from . import autostart
     if args.acao == "instalar":
@@ -231,6 +240,9 @@ def main():
 
     sub.add_parser("servico", help="roda o bot com reinício automático (usado pelo início com o Windows)"
                    ).set_defaults(fn=cmd_servico)
+    pw = sub.add_parser("analise-semanal", help="Claude analisa os concorrentes da semana e corrige (ou: instalar)")
+    pw.add_argument("acao", nargs="?", choices=["rodar", "instalar"], default="rodar")
+    pw.set_defaults(fn=cmd_analise_semanal)
     pa = sub.add_parser("autostart", help="iniciar o bot junto com o Windows")
     pa.add_argument("acao", choices=["instalar", "remover", "status"])
     pa.set_defaults(fn=cmd_autostart)

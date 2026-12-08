@@ -2332,3 +2332,52 @@ class CuponsDosConcorrentes(unittest.TestCase):
         with mock.patch.object(concorrente, "cupons_do_dia", return_value=lista):
             self.assertEqual([c["codigo"] for c in concorrente.cupons_novos(vistos)], ["A1B2", "GARAGEMPRO"])
             self.assertEqual(concorrente.cupons_novos(vistos), [])
+
+
+class AnaliseSemanal(unittest.TestCase):
+    """A análise semanal do Claude só vale se os testes passarem; senão tudo é desfeito."""
+
+    def _rodar(self, testes_ok: bool, mudou: bool = True, sujo_antes: bool = False):
+        from ofertas import analise_semanal as a
+        chamadas_git = []
+        estados = iter([" M x" if sujo_antes else "", " M ofertas/nichos.py" if mudou else ""])
+
+        def git(*args, check=False):
+            chamadas_git.append(args)
+            out = ""
+            if args[:1] == ("status",):
+                out = next(estados, "")
+            return mock.Mock(returncode=0, stdout=out, stderr="")
+
+        claude = mock.Mock(returncode=0, stdout="📊 Análise semanal dos concorrentes\nmudei X", stderr="")
+        with mock.patch.object(a, "_git", side_effect=git), \
+             mock.patch.object(a.shutil, "which", return_value="claude"), \
+             mock.patch.object(a.subprocess, "run", return_value=claude) as run, \
+             mock.patch.object(a, "_nao_rastreados", return_value=set()), \
+             mock.patch.object(a, "_testes", return_value=(testes_ok, "saida")), \
+             mock.patch.object(a, "_reiniciar_bot") as reiniciar, \
+             mock.patch.object(a, "_avisar") as avisar:
+            cod = a.executar(__import__("datetime").date(2026, 12, 13))
+        return cod, chamadas_git, reiniciar, avisar, run
+
+    def test_testes_falhando_desfaz_e_nao_commita(self):
+        cod, git, reiniciar, avisar, _ = self._rodar(testes_ok=False)
+        self.assertEqual(cod, 1)
+        self.assertIn(("checkout", "--", "."), git)
+        self.assertFalse(any(g[0] == "commit" for g in git))
+        reiniciar.assert_not_called()
+        self.assertIn("desfiz tudo", avisar.call_args[0][0])
+
+    def test_testes_passando_commita_reinicia_e_avisa(self):
+        cod, git, reiniciar, avisar, _ = self._rodar(testes_ok=True)
+        self.assertEqual(cod, 0)
+        self.assertTrue(any(g[0] == "commit" for g in git))
+        self.assertIn(("push", "-q"), git)
+        reiniciar.assert_called_once()
+        self.assertIn("Testes passaram", avisar.call_args[0][0])
+
+    def test_codigo_sujo_nao_roda_o_claude(self):
+        cod, git, _, avisar, run = self._rodar(testes_ok=True, sujo_antes=True)
+        self.assertEqual(cod, 1)
+        run.assert_not_called()
+        self.assertIn("não rodou", avisar.call_args[0][0])
