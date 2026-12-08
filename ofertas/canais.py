@@ -36,6 +36,7 @@ class Canal:
     whatsapp_grupo: str = ""  # JID do grupo/canal do WhatsApp (ex.: "120363...@g.us"); vazio = não posta lá
     telegram_ativo: bool = True  # False = não posta no Telegram deste canal (só no WhatsApp, se configurado)
     whatsapp_ativo: bool = True  # False = não posta no WhatsApp deste canal mesmo com whatsapp_grupo configurado
+    estilo_post: str = ""  # visual dos posts deste canal: "simples", "completo" ou "chamada"; vazio = o do config.yaml
 
     @property
     def rotulo(self) -> str:
@@ -77,6 +78,7 @@ def _de_dict(d: dict) -> Canal:
         whatsapp_grupo=str(d.get("whatsapp_grupo") or "").strip(),
         telegram_ativo=bool(d.get("telegram_ativo", True)),
         whatsapp_ativo=bool(d.get("whatsapp_ativo", True)),
+        estilo_post=str(d.get("estilo_post") or "").strip().lower(),
     )
 
 

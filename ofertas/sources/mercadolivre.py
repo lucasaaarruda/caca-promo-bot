@@ -17,10 +17,10 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 
-from .. import rodizio
+from .. import navegador, rodizio
 from ..config import DATA_DIR, config
 from ..models import Oferta
-from ..utils import USER_AGENT, parse_nota, parse_preco_br, parse_vendas, sessao
+from ..utils import parse_nota, parse_preco_br, parse_vendas, sessao
 
 log = logging.getLogger("ofertas.ml")
 
@@ -29,7 +29,9 @@ URL_LINKBUILDER = "https://www.mercadolivre.com.br/afiliados/linkbuilder"
 API_CREATELINK = "https://www.mercadolivre.com.br/affiliate-program/api/v2/affiliates/createLink"
 PERFIL_DIR = DATA_DIR / "ml_profile"
 
-_RE_ID = re.compile(r"(MLB-?\d{6,})")
+# MLB123... (anúncio/catálogo) ou MLBU123... (produto de usuário, endereço /up/). Procurar SÓ no caminho do link:
+# a query traz o id da campanha de ofertas (?pdp_filters=deal:MLB1599405), igual em todos os cards da página
+_RE_ID = re.compile(r"(MLBU?-?\d{6,})")
 
 
 class BloqueioML(RuntimeError):
@@ -73,10 +75,6 @@ def _categorias_da_rodada() -> dict[str, str]:
     return dict((todas + todas)[inicio:inicio + por_rodada])
 
 
-_bloqueio_ate = 0.0  # enquanto o ML barrar as requisições simples, lê as páginas pelo navegador (até esta hora)
-RETENTAR_REQUISICAO_H = 6
-
-
 def _pedidos(categorias: dict[str, str]):
     """(id, nome, params) de cada página de ofertas a ler."""
     paginas = max(1, int(config.fonte_ml.get("paginas", 1)))
@@ -113,7 +111,8 @@ def _buscar_por_requisicao(categorias: dict[str, str]) -> list[Oferta]:
 
 def _buscar_pelo_navegador(categorias: dict[str, str]) -> list[Oferta]:
     """Mesmas páginas, lidas pelo Chrome com a sua sessão do ML (o que o linkbuilder já usa): o ML aceita
-    esse acesso mesmo quando barra as requisições simples."""
+    esse acesso mesmo quando barra as requisições simples. Abre e fecha o Chrome a cada rodada (não deixa
+    aberto como na Amazon) porque o linkbuilder usa o mesmo perfil logo depois, e o perfil só abre uma vez."""
     from urllib.parse import urlencode
     from playwright.sync_api import sync_playwright
 
@@ -124,8 +123,11 @@ def _buscar_pelo_navegador(categorias: dict[str, str]) -> list[Oferta]:
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             for cat_id, nome, params in _pedidos(categorias):
                 url = URL_OFERTAS + ("?" + urlencode(params) if params else "")
-                page.goto(url, wait_until="domcontentloaded", timeout=45000)
-                page.wait_for_timeout(1200)
+                try:
+                    navegador.ir(page, url, esperar="div.poly-card")
+                except Exception as e:
+                    log.error("Mercado Livre %s: %s", nome, str(e).splitlines()[0][:150])
+                    continue  # uma categoria com problema não derruba as outras
                 if "account-verification" in page.url:
                     raise BloqueioML("Mercado Livre bloqueou as ofertas até pelo navegador (verificação de tráfego suspeito)")
                 _juntar(ofertas, _parse_pagina(page.content()), cat_id, nome)
@@ -136,20 +138,15 @@ def _buscar_pelo_navegador(categorias: dict[str, str]) -> list[Oferta]:
 
 
 def buscar_ofertas() -> list[Oferta]:
-    """Página de ofertas do ML, filtrada pelas categorias do config (ofertas?category=MLB...)."""
-    global _bloqueio_ate
+    """Página de ofertas do ML, filtrada pelas categorias do config (ofertas?category=MLB...).
+
+    Com a sessão do ML salva, lê sempre pelo navegador: o ML passou a barrar as requisições simples com a
+    "verificação de tráfego suspeito" (2026-12), e insistir nelas só reforça o bloqueio do IP."""
     categorias = _categorias_da_rodada()
-    if tem_sessao() and time.time() < _bloqueio_ate:
+    if tem_sessao():
         ofertas = _buscar_pelo_navegador(categorias)
     else:
-        try:
-            ofertas = _buscar_por_requisicao(categorias)
-        except BloqueioML as e:
-            if not tem_sessao():
-                raise
-            log.warning("%s — lendo pelo navegador", e)
-            _bloqueio_ate = time.time() + RETENTAR_REQUISICAO_H * 3600
-            ofertas = _buscar_pelo_navegador(categorias)
+        ofertas = _buscar_por_requisicao(categorias)
     log.info("Mercado Livre: %d ofertas coletadas", len(ofertas))
     return ofertas
 
@@ -163,6 +160,35 @@ def _preco_de(card, seletor_base: str) -> float | None:
     return parse_preco_br(texto)
 
 
+AVISO_CUPOM = "🎟 Preço com cupom do ML: ative o cupom na página do produto"
+
+
+def _valor(inteiro: str, centavos: str | None) -> float:
+    return float(inteiro.replace(".", "") + "." + (centavos or "00"))
+
+
+def _preco_com_cupom(texto: str, preco: float | None) -> tuple[float | None, str | None]:
+    """Selo de cupom do card do ML -> (preço do post, linha para o post). Três formatos:
+    "R$ 1.455 com Cupom" (o ML já calculou o preço final, com o teto do cupom), "R$ 8 OFF com Cupom" e
+    "5% OFF com Cupom". O % não entra no preço: o card não diz o teto do cupom (ex.: 20% limitado a R$ 80),
+    e um preço mais baixo que o real queima o grupo; ele só é avisado."""
+    if not preco:
+        return preco, None
+    aviso = AVISO_CUPOM
+    m = re.search(r"R\$\s*([\d.]+)(?:\s*,\s*(\d{2}))?\s*com\s+cupom", texto, re.I)
+    if m:
+        final = _valor(m.group(1), m.group(2))
+        return (final, aviso) if 0 < final < preco else (preco, None)
+    m = re.search(r"R\$\s*([\d.]+)(?:\s*,\s*(\d{2}))?\s*OFF", texto, re.I)
+    if m:
+        off = _valor(m.group(1), m.group(2))
+        return (round(preco - off, 2), aviso) if 0 < off < preco else (preco, None)
+    m = re.search(r"(\d+)\s*%\s*OFF", texto, re.I)
+    if m:
+        return preco, f"🎟 Cupom extra de {m.group(1)}% OFF: ative na página do produto"
+    return preco, None
+
+
 def _parse_card(card) -> Oferta | None:
     a = card.select_one("a.poly-component__title")
     if not (a and a.get("href")):
@@ -172,7 +198,7 @@ def _parse_card(card) -> Oferta | None:
     titulo = a.get_text(strip=True)
     url = a["href"].split("#")[0].split("?")[0]
 
-    m = _RE_ID.search(a["href"])
+    m = _RE_ID.search(url)  # url já sem query/fragmento
     id_produto = m.group(1).replace("-", "") if m else url.rstrip("/").rsplit("/", 1)[-1][:40]
 
     preco = _preco_de(card, ".poly-price__current")
@@ -206,12 +232,14 @@ def _parse_card(card) -> Oferta | None:
         partes.append(f"💳 {m.group(1)}x de R$ {valor} sem juros")
     bloco_preco = card.select_one(".poly-component__price")
     if bloco_preco and re.search(r"OFF\s+com\s+cupom", bloco_preco.get_text(" ", strip=True), re.I):
-        partes.append("🎟 Preço com cupom do ML (ative o cupom na página do produto)")
+        partes.append(AVISO_CUPOM)
     bloco_cupom = card.select_one(".poly-component__coupons")
     if bloco_cupom:
-        m = re.search(r"(\d+\s*%|R\$\s*[\d.,]+)\s*OFF", bloco_cupom.get_text(" ", strip=True), re.I)
-        if m:
-            partes.append(f"🎟 Cupom extra: {m.group(1).replace(' ', '')} OFF")
+        preco, cupom_txt = _preco_com_cupom(bloco_cupom.get_text(" ", strip=True), preco)
+        if cupom_txt and cupom_txt not in partes:
+            partes.append(cupom_txt)
+        if preco_original and preco and preco < preco_original:
+            desconto = round(100 * (1 - preco / preco_original))
 
     # vendedor: lojas oficiais trazem o selo (svg aria-label="Loja oficial") ao lado do nome
     bloco_vendedor = card.select_one(".poly-component__seller")
@@ -249,31 +277,8 @@ def _parse_pagina(html: str) -> list[Oferta]:
 # ── Link de afiliado via Linkbuilder (Playwright + sessão logada) ────
 
 def _abrir_contexto(pw, headless: bool):
-    """Google Chrome instalado (build de produção) + perfil persistente do projeto.
-
-    O ML recusa login no "Chrome for Testing" do Playwright, então usamos o
-    Chrome real via channel="chrome" e removemos as marcas de automação.
-    """
-    kwargs = dict(
-        channel="chrome",
-        headless=headless,
-        locale="pt-BR",
-        args=["--disable-blink-features=AutomationControlled"],
-        ignore_default_args=["--enable-automation"],
-    )
-    if headless:
-        kwargs["user_agent"] = USER_AGENT  # o headless real se anuncia como HeadlessChrome
-    else:
-        kwargs["no_viewport"] = True
-    try:
-        return pw.chromium.launch_persistent_context(str(PERFIL_DIR), **kwargs)
-    except Exception as e:
-        if "chrome" not in str(e).lower():
-            raise
-        log.warning("Google Chrome não encontrado (%s); usando Chromium do projeto — "
-                    "o login no ML pode ser recusado", type(e).__name__)
-        kwargs.pop("channel")
-        return pw.chromium.launch_persistent_context(str(PERFIL_DIR), **kwargs)
+    """Google Chrome instalado + o perfil do bot (com a sessão logada no ML)."""
+    return navegador.abrir_contexto(pw, PERFIL_DIR, headless)
 
 
 def _achar_chrome() -> str:
@@ -454,7 +459,7 @@ def converter(url: str) -> Oferta:
         if via_api:
             titulo, preco, preco_original, imagem = via_api.titulo, via_api.preco, via_api.preco_original, via_api.imagem
 
-    m = _RE_ID.search(url)
+    m = _RE_ID.search(url.split("#")[0].split("?")[0])
     oferta = Oferta(
         plataforma="mercadolivre",
         id_produto=m.group(1).replace("-", "") if m else url.rstrip("/").rsplit("/", 1)[-1][:40],

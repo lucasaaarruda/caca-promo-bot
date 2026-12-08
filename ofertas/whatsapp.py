@@ -5,6 +5,7 @@ Config fica em data/whatsapp.json, editada pelo painel. Use um número novo e de
 separado do seu pessoal): o WhatsApp pode banir o número por automação, principalmente em volume
 alto — ver aviso no card "WhatsApp" do painel.
 """
+import base64
 import json
 import logging
 import re
@@ -116,14 +117,38 @@ def _html_para_whatsapp(texto: str) -> str:
     return unescape(t)
 
 
-def postar_oferta(oferta: Oferta, grupo: str) -> None:
+IMAGEM_MAX_BYTES = 5 * 1024 * 1024
+
+
+def _imagem_base64(url: str) -> tuple[str, str] | None:
+    """Baixa a foto aqui e entrega pronta (base64) à Evolution API, em vez de mandar só o link para ela baixar.
+
+    A Evolution roda no Docker, e lá dentro o DNS devolveu só endereços IPv6 para o CDN de imagens da Amazon
+    (m.media-amazon.com); sem IPv6 na rede, o download falhava (ENETUNREACH) e o post inteiro dava erro 500
+    (visto em 2026-12-03). Baixando pelo bot, vale a rede normal do PC. Devolve (base64, mimetype) ou None."""
+    try:
+        r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
+        tipo = r.headers.get("Content-Type", "").split(";")[0].strip()
+        if r.status_code != 200 or not tipo.startswith("image/") or not r.content or len(r.content) > IMAGEM_MAX_BYTES:
+            return None
+        return base64.b64encode(r.content).decode("ascii"), tipo
+    except requests.RequestException as e:
+        log.info("Não consegui baixar a foto (%s); a Evolution vai tentar pelo link", e)
+        return None
+
+
+def postar_oferta(oferta: Oferta, grupo: str, estilo: str | None = None, nichos: list[str] | None = None) -> None:
     """Envia a oferta para um grupo/contato do WhatsApp (JID, ex.: "120363...@g.us").
     Repete em caso de queda de rede ou instância reconectando, até TENTATIVAS vezes."""
     c = ler()
-    texto = _html_para_whatsapp(montar_caption(oferta))
+    texto = _html_para_whatsapp(montar_caption(oferta, estilo, nichos))
     if oferta.imagem:
-        rota, corpo = f"/message/sendMedia/{c['instance']}", \
-            {"number": grupo, "mediatype": "image", "media": oferta.imagem, "caption": texto}
+        corpo = {"number": grupo, "mediatype": "image", "media": oferta.imagem, "caption": texto}
+        baixada = _imagem_base64(oferta.imagem)
+        if baixada:
+            dados, tipo = baixada
+            corpo.update(media=dados, mimetype=tipo, fileName="oferta." + (tipo.split("/")[-1] or "jpg"))
+        rota = f"/message/sendMedia/{c['instance']}"
     else:
         rota, corpo = f"/message/sendText/{c['instance']}", {"number": grupo, "text": texto}
 

@@ -121,7 +121,7 @@ def cmd_postar(args):
     async def go():
         bot = Bot(config.bot_token)
         async with bot:
-            await postar_oferta(bot, o, canal.chat_id)
+            await postar_oferta(bot, o, canal.chat_id, estilo=canal.estilo_post, nichos=canal.nichos)
         db.registrar(o, canal.id)
         print(f"✅ Postada: {o.titulo[:60]}")
 

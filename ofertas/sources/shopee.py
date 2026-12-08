@@ -161,7 +161,8 @@ def buscar_ofertas(limite: int = 30) -> list[Oferta]:
     return list(ofertas.values())
 
 
-_RE_IDS = re.compile(r"-?i\.(\d+)\.(\d+)|/product/(\d+)/(\d+)")
+# "nome-i.LOJA.ITEM", "/product/LOJA/ITEM" ou o formato do link curto expandido "shopee.com.br/apelido/LOJA/ITEM"
+_RE_IDS = re.compile(r"-?i\.(\d+)\.(\d+)|/product/(\d+)/(\d+)|shopee\.com\.br/[^/?]+/(\d+)/(\d+)")
 
 
 def converter(url: str) -> Oferta:
@@ -173,7 +174,7 @@ def converter(url: str) -> Oferta:
             log.warning("Não consegui expandir o link curto da Shopee: %s", e)
 
     m = _RE_IDS.search(url)
-    item_id = (m.group(2) or m.group(4)) if m else None
+    item_id = (m.group(2) or m.group(4) or m.group(6)) if m else None
 
     if item_id:
         data = _chamar(f"{{productOfferV2(itemId:{item_id}){{nodes{{{_CAMPOS}}}}}}}")

@@ -2,6 +2,7 @@
 qualquer link colado (ML/Shopee/Amazon) em post com o seu link de afiliado.
 """
 import asyncio
+import datetime as dt
 import logging
 import secrets
 import time
@@ -11,7 +12,7 @@ from telegram.error import NetworkError, TimedOut
 from telegram.ext import (Application, CallbackQueryHandler, ChatMemberHandler, CommandHandler,
                           ContextTypes, MessageHandler, filters)
 
-from . import db, pipeline, relatorio, relatorio_completo
+from . import aprendizado, concorrente, db, pipeline, relatorio, relatorio_completo
 from .config import config
 from .models import Oferta
 from .sources import detectar_fonte
@@ -38,7 +39,10 @@ async def _cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "• /id — mostra o ID deste chat (ou do canal, se você encaminhar um post dele)\n"
         "• /ciclo — roda uma busca de ofertas agora\n"
         "• /status — situação do bot\n"
-        "• /relatorio — resumo do dia"
+        "• /relatorio — resumo do dia\n"
+        "• /concorrente — o que o grupo concorrente postou hoje x o nosso\n"
+        "• /aprender — corrige agora buscas e frases com o que os concorrentes postaram (roda sozinho todo dia)\n"
+        "• /cupons — cupons que os grupos acompanhados divulgaram hoje (cupom novo eu aviso na hora)"
     )
 
 
@@ -94,8 +98,104 @@ async def _cmd_relatorio_completo(update: Update, ctx: ContextTypes.DEFAULT_TYPE
     await _enviar_relatorio_completo(ctx.bot, update.effective_chat.id, dias)
 
 
+async def _relatorio_concorrente() -> str:
+    await asyncio.to_thread(concorrente.coletar)
+    texto = await asyncio.to_thread(concorrente.relatorio)
+    return texto
+
+
+async def _cmd_concorrente(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """/concorrente: o que o grupo concorrente postou hoje e o que ele tem que a gente não tem."""
+    if not _e_dono(update):
+        return
+    if not concorrente.ler():
+        await update.message.reply_text("Nenhum grupo concorrente configurado (data/concorrentes.json).")
+        return
+    for parte in _partes(await _relatorio_concorrente()):
+        await update.message.reply_text(parte)
+
+
+def _partes(texto: str, limite: int = 3900) -> list[str]:
+    """O Telegram aceita até 4096 caracteres por mensagem."""
+    blocos, atual = [], ""
+    for linha in texto.split("\n"):
+        if len(atual) + len(linha) + 1 > limite:
+            blocos.append(atual)
+            atual = ""
+        atual += linha + "\n"
+    return blocos + ([atual] if atual.strip() else [])
+
+
+async def _corrigir_com_concorrentes() -> str:
+    """Aprende buscas e frases com o que os concorrentes postaram e já aplica nas fontes (sem reiniciar)."""
+    await asyncio.to_thread(concorrente.coletar)
+    mudou = await asyncio.to_thread(aprendizado.aprender)
+    if mudou["buscas"] or mudou["expiradas"]:
+        config.__init__()  # as fontes releem as buscas (nichos.expandir junta as aprendidas)
+    return aprendizado.resumo(mudou)
+
+
+async def _cmd_aprender(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """/aprender: roda agora a correção automática com base nos concorrentes (normalmente roda sozinha todo dia)."""
+    if not _e_dono(update):
+        return
+    for parte in _partes(await _corrigir_com_concorrentes()):
+        await update.message.reply_text(parte)
+
+
+async def _cmd_cupons(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """/cupons: os cupons que os grupos acompanhados divulgaram hoje, com as condições."""
+    if not _e_dono(update):
+        return
+    await asyncio.to_thread(concorrente.coletar)
+    lista = await asyncio.to_thread(concorrente.cupons_do_dia)
+    for parte in _partes(concorrente.texto_cupons(lista)):
+        await update.message.reply_text(parte)
+
+
+# cupons de loja já avisados hoje (o 1º passe depois de ligar só anota, para não repetir os que já saíram)
+_cupons_avisados: dict = {"dia": None, "vistos": set()}
+
+
+async def _avisar_cupons_novos(bot) -> None:
+    hoje = dt.date.today()
+    primeira = _cupons_avisados["dia"] != hoje
+    if primeira:
+        _cupons_avisados.update(dia=hoje, vistos=set())
+    novos = await asyncio.to_thread(concorrente.cupons_novos, _cupons_avisados["vistos"])
+    if novos and not primeira:
+        await pipeline.avisar_dono(bot, concorrente.texto_cupons(novos, "🎟 Cupom novo nos grupos acompanhados"),
+                                   repetir_apos_h=0)
+
+
+async def _job_concorrente_coleta(ctx: ContextTypes.DEFAULT_TYPE):
+    """A cada minuto guarda tudo o que os grupos acompanhados postaram. NÃO reposta nada: o acumulado dos dias é a
+    base para corrigir os nossos grupos (buscas, filtros, frases), via relatório e /concorrente. Cupom de loja novo
+    é avisado ao dono na hora."""
+    try:
+        novas = await asyncio.to_thread(concorrente.coletar)
+        if novas or _cupons_avisados["dia"] != dt.date.today():
+            await _avisar_cupons_novos(ctx.bot)
+    except Exception as e:  # nunca derruba o bot por causa disso
+        log.warning("Leitura do grupo concorrente falhou: %s", e)
+
+
 async def _job_relatorio(ctx: ContextTypes.DEFAULT_TYPE):
     await pipeline.avisar_dono(ctx.bot, relatorio.relatorio_do_dia(), repetir_apos_h=0)
+    if concorrente.ler():
+        try:  # todo dia: corrige os nossos canais com o que os concorrentes postaram
+            for parte in _partes(await _corrigir_com_concorrentes()):
+                await pipeline.avisar_dono(ctx.bot, parte, repetir_apos_h=0)
+        except Exception as e:
+            log.warning("Correção automática com os concorrentes falhou: %s", e)
+        try:
+            for parte in _partes(await _relatorio_concorrente()):
+                await pipeline.avisar_dono(ctx.bot, parte, repetir_apos_h=0)
+            lista = await asyncio.to_thread(concorrente.cupons_do_dia)
+            for parte in _partes(concorrente.texto_cupons(lista)):
+                await pipeline.avisar_dono(ctx.bot, parte, repetir_apos_h=0)
+        except Exception as e:
+            log.warning("Relatório do concorrente falhou: %s", e)
     if config.owner_id:
         await _enviar_relatorio_completo(ctx.bot, config.owner_id, 1)  # os arquivos também ficam em data/relatorios/
 
@@ -226,7 +326,7 @@ async def _callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if not canal:
             await _status("⚠️ Esse canal não existe mais (reinicie o bot depois de editar canais).")
             return
-        await postar_oferta(ctx.bot, oferta, canal.chat_id)
+        await postar_oferta(ctx.bot, oferta, canal.chat_id, estilo=canal.estilo_post, nichos=canal.nichos)
         db.registrar(oferta, canal.id)
         await _status(f"✅ Postada em {canal.rotulo}")
     else:
@@ -267,7 +367,10 @@ def rodar():
     app.add_handler(CommandHandler("status", _cmd_status))
     app.add_handler(CommandHandler("ciclo", _cmd_ciclo))
     app.add_handler(CommandHandler("relatorio", _cmd_relatorio))
+    app.add_handler(CommandHandler("aprender", _cmd_aprender))
+    app.add_handler(CommandHandler("cupons", _cmd_cupons))
     app.add_handler(CommandHandler("relatoriocompleto", _cmd_relatorio_completo))
+    app.add_handler(CommandHandler("concorrente", _cmd_concorrente))
     app.add_handler(CallbackQueryHandler(_callback))
     app.add_handler(ChatMemberHandler(_entrou_em_chat, ChatMemberHandler.MY_CHAT_MEMBER))
     app.add_handler(MessageHandler(filters.FORWARDED & filters.ChatType.PRIVATE, _receber_forward))
@@ -282,6 +385,10 @@ def rodar():
         log.info("Ciclo automático a cada %d min", config.intervalo_minutos)
     else:
         log.info("Ciclo automático desligado (sem fonte ativa ou sem canal ativo)")
+
+    if concorrente.ler():
+        app.job_queue.run_repeating(_job_concorrente_coleta, interval=60, first=90)  # a cada minuto: não perde nada
+        log.info("Acompanhando %d grupo(s) concorrente(s)", len(concorrente.ler()))
 
     if config.relatorio_hora and config.owner_id:
         try:

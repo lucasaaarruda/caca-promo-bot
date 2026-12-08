@@ -31,8 +31,9 @@ async def _com_retentativa(enviar):
 
 
 async def postar_oferta(bot: Bot, oferta: Oferta, chat_id: str | int,
-                        teclado: InlineKeyboardMarkup | None = None) -> Message:
-    caption = montar_caption(oferta)
+                        teclado: InlineKeyboardMarkup | None = None, estilo: str | None = None,
+                        nichos: list[str] | None = None) -> Message:
+    caption = montar_caption(oferta, estilo, nichos)
     markup = teclado or teclado_oferta(oferta)
     if oferta.imagem:
         try:

@@ -1,5 +1,7 @@
+import math
 from html import escape
 
+from . import chamadas
 from .config import config
 from .models import Oferta
 
@@ -153,6 +155,57 @@ def _caption_simples(o: Oferta) -> str:
     return "\n".join(linhas)
 
 
-def montar_caption(o: Oferta) -> str:
-    """O visual do post, conforme geral.estilo_post do config.yaml: "simples" (padrão) ou "completo"."""
-    return _caption_completo(o) if config.estilo_post == "completo" else _caption_simples(o)
+def _reais_inteiros(valor: float, para_cima: bool) -> str:
+    """"R$ 21" sem centavos. O preço "por" arredonda pra cima e o "de" pra baixo: o post nunca promete
+    um preço menor nem um desconto maior do que o real."""
+    n = math.ceil(valor - 0.001) if para_cima else math.floor(valor + 0.001)
+    return "R$ " + f"{n:,}".replace(",", ".")
+
+
+def _caption_chamada(o: Oferta, nichos: list[str] | None = None) -> str:
+    """Estilo dos grupos de achadinhos: chamada em caixa alta, nome curto, preço redondo, cupom e o link puro.
+
+        MELHOR PAGAR 21 CONTO DO QUE FERVER O RADIADOR
+
+        Aditivo Radiador Pronto Uso 5L
+
+        de R$ 35 por R$ 21
+        🎟️ Use o Cupom: OFERTAS35
+
+        https://meli.la/..."""
+    tem_desconto = bool(o.preco and o.preco_original and o.preco_original > o.preco)
+    chamada = chamadas.escolher(o.titulo, o.uid, o.preco, o.desconto if tem_desconto else None,
+                                nichos=nichos)
+    linhas = [escape(chamada), "", escape(chamadas.nome_curto(o.titulo)), ""]
+
+    partes = [p.strip() for p in (o.extra or "").split(" · ") if p.strip()]
+    sufixo = " no Pix" if any("preço no Pix" in p for p in partes) else ""
+    de, por = (_reais_inteiros(o.preco_original, False), _reais_inteiros(o.preco, True)) if tem_desconto else (None, None)
+    if tem_desconto and de != por:  # desconto de centavos some no arredondamento: aí fica só o "por"
+        linhas.append(f"de {de} por {por}{sufixo}")
+    elif o.preco:
+        linhas.append(f"por {_reais_inteiros(o.preco, True)}{sufixo}")
+    if o.cupom:
+        linhas.append(f"🎟️ Use o Cupom: <b>{escape(o.cupom)}</b>")
+    # cupom do próprio ML ("preço com cupom..."): sem ele o preço do post ficaria mais baixo que o da página
+    linhas += [escape(p) for p in partes if p.startswith("🎟")]
+
+    if o.url_afiliado:
+        linhas += ["", escape(o.url_afiliado)]
+    if o.plataforma == "amazon" and config.aviso_amazon:  # frase exigida pelo contrato da Amazon
+        linhas += ["", f"<i>{escape(config.aviso_amazon)}</i>"]
+    return "\n".join(linhas)
+
+
+ESTILOS = ("simples", "completo", "chamada")
+
+
+def montar_caption(o: Oferta, estilo: str | None = None, nichos: list[str] | None = None) -> str:
+    """O visual do post: o estilo do canal (painel) ou, sem ele, geral.estilo_post do config.yaml.
+    "simples" (padrão), "completo" ou "chamada"."""
+    estilo = (estilo or config.estilo_post or "simples").strip().lower()
+    if estilo == "completo":
+        return _caption_completo(o)
+    if estilo == "chamada":
+        return _caption_chamada(o, nichos)
+    return _caption_simples(o)

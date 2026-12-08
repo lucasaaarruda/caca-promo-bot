@@ -118,6 +118,26 @@ class Canais(unittest.TestCase):
             self.assertEqual([o.id_produto for o in pipeline.filtrar(ofs, perfumes)], ["1"])
             self.assertEqual([o.id_produto for o in pipeline.filtrar(ofs, country)], ["2"])
 
+    def test_ar_condicionado_usa_preco_de_referencia_por_btu(self):
+        from ofertas.canais import Canal
+        from ofertas.nichos import preco_referencia
+        self.assertEqual(preco_referencia("Ar Condicionado Split Hi Wall Vix 9000 Btu/h Frio", ["arcondicionado"]), 1700)
+        self.assertEqual(preco_referencia("Ar Condicionado Split Philco Hw In 24k Frio Br Pac24fb", ["arcondicionado"]), 3300)
+        self.assertEqual(preco_referencia("Ar Condicionado Split 18.000 Btus Samsung", ["arcondicionado"]), 2700)
+        self.assertAlmostEqual(preco_referencia("Ar Split Ii 24000 Elgin Ecohw Q/f", ["arcondicionado"]), 3630)
+        self.assertIsNone(preco_referencia("Climatizador Ventisol 60 Litros", ["arcondicionado"]))
+        self.assertIsNone(preco_referencia("Ar Condicionado Janela 10000 Btus", ["arcondicionado"]))
+        self.assertIsNone(preco_referencia("Ar Condicionado Split 9000 Btu", ["automotivo"]))
+        ar = Canal(id="ar", nome="Ar", chat_id="-1", nichos=["arcondicionado"], desconto_minimo=10)
+        ofs = [replace(oferta(id_="barato", titulo="Ar Condicionado Split Hi Wall Vix 9000 Btu/h Frio"),
+                       preco=1578.0, preco_original=1718.0, desconto_pct=8),   # 8%, mas preço bom: posta
+               replace(oferta(id_="inflado", titulo="Ar Condicionado Split Inverter 9000 Btus Frio"),
+                       preco=2600.0, preco_original=4500.0, desconto_pct=42),  # 42% de um "de" inflado: não posta
+               replace(oferta(id_="caro", titulo="Ar Condicionado Split Inverter 12000 Btus Frio"),
+                       preco=2300.0, preco_original=2450.0, desconto_pct=6)]   # nem bom preço nem desconto
+        with mock.patch.object(pipeline.db, "ja_postada", return_value=False),              mock.patch.object(pipeline.db, "produtos_recentes", return_value=[]):
+            self.assertEqual([o.id_produto for o in pipeline.filtrar(ofs, ar)], ["barato"])
+
     def test_palavras_proprias_e_excluir(self):
         from ofertas.nichos import relevante
         self.assertTrue(relevante("Bicicleta Aro 29 Mountain Bike", [], ["bicicleta"]))
@@ -371,10 +391,33 @@ class AuditoriaCorrecoes(unittest.TestCase):
                   "Óleo de Motor 5W30 Sintético 1L", "Pano de Microfibra Automotivo Kit 6", "Módulo Amplificador Som Automotivo"]:
             self.assertTrue(relevante(t, ["automotivo"]), t)
 
+    def test_automotivo_posta_o_que_todo_dono_de_carro_compra_e_nao_peca_de_um_modelo(self):
+        from ofertas.nichos import relevante, campeao
+        fora = ["Caixa Direção Hidráulica Palio Siena Strada Idea 16900162s",
+                "Par Bandeja Suspensão S/ Pivô Gol Voyage Saveiro 2009 A 2020",
+                "Kit Apara Barro Traseiro Fiat Toro 2017 2018",
+                "Tapete Bandeja Porta Malas Gwm Haval H6 2023-2026 Sob Medida Preto",
+                "Par Acabamento Teto C/ Farol Vollvo Fh 2016/17/18/19 À 2025. Translúcido",
+                "Carro de Corrida de F1 LEGO, Oracle Red Bull Racing RB20"]
+        for t in fora:
+            self.assertFalse(relevante(t, ["automotivo"], categoria="MLB1747"), t)
+        dentro = ["Kit Shampoo Automotivo Vonixx V-Mol + V-Floc 1,5L", "Alto Falante Triton Mg 508X 8 Polegadas Branco",
+                  "Suporte Celular Para-brisa Super Fixador Para Painel", "Kit Restaurax Vonixx + Aplicador Luva Nitrílica",
+                  "Politriz Polidora Automotiva Lixadeira 5 Polegadas", "Cintas Catraca Amarração 3 Metros 800kg Sólar",
+                  "Kit 2 Pneus 185/60 R15 Crosswind HP010 84H Aro 15", "Lavadora de Alta Pressão Kärcher Compacta 1.500 PSI"]
+        for t in dentro:
+            self.assertTrue(relevante(t, ["automotivo"], categoria="MLB1747"), t)
+        self.assertFalse(relevante("Smartphone Samsung Galaxy A08 128GB", ["automotivo"], categoria="MLB1747"))
+        self.assertTrue(campeao("Kit Shampoo Automotivo Vonixx V-Mol + V-Floc 1,5L", ["automotivo"]))
+        self.assertTrue(campeao("Lavadora de Alta Pressão Kärcher Compacta", ["automotivo"]))
+        self.assertFalse(campeao("Aromatizante Automotivo Lavanda", ["automotivo"]))
+
     def test_categoria_confiavel_dispensa_termos_mas_nao_as_exclusoes(self):
         from ofertas.nichos import relevante
-        self.assertTrue(relevante("Carburador Fusca 1500 Kuerl Original", ["automotivo"], categoria="MLB22693"))
-        self.assertFalse(relevante("Carburador Fusca 1500 Kuerl Original", ["automotivo"], categoria="MLB1430"))
+        self.assertTrue(relevante("Tampa Do Tanque Cromada Universal", ["automotivo"], categoria="MLB1747"))
+        self.assertFalse(relevante("Tampa Do Tanque Cromada Universal", ["automotivo"], categoria="MLB1430"))
+        # peça de um carro só fica de fora mesmo com a categoria do ML
+        self.assertFalse(relevante("Carburador Fusca 1500 Kuerl Original", ["automotivo"], categoria="MLB1747"))
         self.assertFalse(relevante("Smartphone Motorola Moto G54", ["automotivo"], categoria="MLB22693"))
         self.assertTrue(relevante("Lattafa Fakhar Platin 100ml", ["perfumes"], categoria="MLB6284"))
 
@@ -544,7 +587,17 @@ class CupomLinkEArCondicionado(unittest.TestCase):
         o = _parse_card(BeautifulSoup(html, "lxml").select_one("div.poly-card"))
         self.assertEqual((o.preco, o.preco_original, o.desconto), (1188.0, 4300.0, 72))
         self.assertIn("Preço com cupom do ML", o.extra)
-        self.assertIn("Cupom extra: 5% OFF", o.extra)
+        self.assertIn("Cupom extra de 5% OFF", o.extra)  # %: só avisa (o card não diz o teto do cupom)
+        self.assertEqual(o.preco, 1188.0)
+
+    def test_ml_cupom_em_reais_entra_no_preco_do_post(self):
+        from ofertas.sources.mercadolivre import _preco_com_cupom
+        # "R$ 1.455 com Cupom": o ML já calculou o preço final
+        self.assertEqual(_preco_com_cupom("R$ 1.455 com Cupom", 1475.0)[0], 1455.0)
+        self.assertEqual(_preco_com_cupom("R$ 641 , 61 com Cupom", 731.61)[0], 641.61)
+        self.assertEqual(_preco_com_cupom("R$ 8 OFF com Cupom", 119.99)[0], 111.99)
+        self.assertEqual(_preco_com_cupom("5% OFF com Cupom", 239.99)[0], 239.99)
+        self.assertEqual(_preco_com_cupom("R$ 2.000 com Cupom", 1475.0)[0], 1475.0)  # "com cupom" mais caro: ignora
 
     def test_ml_ignora_card_patrocinado_com_link_de_rastreamento(self):
         from bs4 import BeautifulSoup
@@ -627,8 +680,10 @@ class CoberturaEEnvio(unittest.TestCase):
     def test_automotivo_cobre_iluminacao_escapamento_e_detailing(self):
         from ofertas.nichos import categorias_confiaveis
         conf = categorias_confiaveis(["automotivo"])
-        for cid in ("MLB2228", "MLB63532", "MLB433258", "MLB263726"):  # iluminação, escapamentos, boinas, ceras
+        for cid in ("MLB2228", "MLB433258", "MLB263726"):  # iluminação, boinas, ceras
             self.assertIn(cid, conf)
+        for cid in ("MLB22693", "MLB63532", "MLB6789", "MLB22648"):  # peças de um modelo só: fora (12/2026)
+            self.assertNotIn(cid, conf)
         for cid in ("MLB2227", "MLB455304", "MLB440135"):  # ferramentas/infladores: ferramenta é do canal Ferramentas
             self.assertNotIn(cid, conf)
 
@@ -999,10 +1054,13 @@ class MotoSaiDoAutomotivo(unittest.TestCase):
     def test_moto_vira_nicho_proprio_para_quem_quiser_um_canal_de_moto(self):
         from ofertas.nichos import NICHOS, categorias_confiaveis, expandir, relevante
         self.assertIn("moto", NICHOS)
+        # 08/12: o dono não quer peça de um modelo só ("Frente Completa Cg 160", "Carenagem Biz 125"): só acessório geral
+        especificos = {"Frente Completa Cg 150 160 Titan Fan 2025 Paralama", "Kit Carenagem Moto Pro Tork Biz 125 Ks Es",
+                       "Escapamento F1 Mini Tri Fortuna Titan/fan/start"}
         for t in self.MOTO:
-            self.assertTrue(relevante(t, ["moto"]), t)
-        self.assertNotIn("MLB243551", expandir(["automotivo"])["ml"])      # peças de moto saíram da coleta do automotivo
-        self.assertIn("MLB243551", expandir(["moto"])["ml"])
+            self.assertEqual(relevante(t, ["moto"]), t not in especificos, t)
+        self.assertNotIn("MLB243551", expandir(["automotivo"])["ml"])      # "Peças de Motos" só trazia peça de modelo
+        self.assertNotIn("MLB243551", expandir(["moto"])["ml"])
 
     def test_tweeter_e_busca_da_api_para_o_que_o_grupo_de_referencia_posta(self):
         from ofertas.nichos import expandir
@@ -1434,7 +1492,7 @@ class ForaDoNichoNoCarro(unittest.TestCase):
                 "Redutor De Engrenagem Corrox Fresa Química Kit 2x1l"]
         for t in fora:
             self.assertFalse(nichos.relevante(t, ["automotivo"]), t)
-        dentro = ["Kit 3 Boinas Espuma 150mm Polimento Automotivo", "Pastilha de Freio Dianteira Gol G5 Fras-le",
+        dentro = ["Kit 3 Boinas Espuma 150mm Polimento Automotivo",
                   "WD-40 Limpador Multiuso Desencravante Automotivo 300 Ml"]
         for t in dentro:
             self.assertTrue(nichos.relevante(t, ["automotivo"]), t)
@@ -1674,17 +1732,72 @@ class BloqueioDoML(unittest.TestCase):
                 mercadolivre.buscar_ofertas()
         self.assertEqual(sess.get.call_count, 1)  # não insiste nas outras categorias
 
-    def test_bloqueio_cai_para_o_navegador_e_lembra_por_um_tempo(self):
+    def test_com_sessao_le_sempre_pelo_navegador_sem_tentar_requisicao(self):
         from ofertas.sources import mercadolivre
-        resp = mock.Mock(url="https://www.mercadolivre.com.br/gz/account-verification?go=x", text="")
         sess = mock.Mock()
-        sess.get.return_value = resp
         achada = Oferta("mercadolivre", "m1", "Perfume X", "", preco=10)
-        with mock.patch.object(mercadolivre, "sessao", return_value=sess),                 mock.patch.object(mercadolivre, "tem_sessao", return_value=True),                 mock.patch.object(mercadolivre, "_bloqueio_ate", 0.0),                 mock.patch.object(mercadolivre, "_categorias_da_rodada", return_value={"A": "a"}),                 mock.patch.object(mercadolivre, "_buscar_pelo_navegador", return_value=[achada]) as nav:
-            self.assertEqual(mercadolivre.buscar_ofertas(), [achada])   # 1ª rodada: tenta, é barrado, usa o navegador
-            self.assertEqual(mercadolivre.buscar_ofertas(), [achada])   # 2ª: vai direto ao navegador
-        self.assertEqual(sess.get.call_count, 1)
+        with mock.patch.object(mercadolivre, "sessao", return_value=sess), \
+                mock.patch.object(mercadolivre, "tem_sessao", return_value=True), \
+                mock.patch.object(mercadolivre, "_categorias_da_rodada", return_value={"A": "a"}), \
+                mock.patch.object(mercadolivre, "_buscar_pelo_navegador", return_value=[achada]) as nav:
+            self.assertEqual(mercadolivre.buscar_ofertas(), [achada])
+            self.assertEqual(mercadolivre.buscar_ofertas(), [achada])
+        sess.get.assert_not_called()  # requisição simples cai na verificação de tráfego suspeito e piora o bloqueio
         self.assertEqual(nav.call_count, 2)
+
+
+class LeituraPeloNavegador(unittest.TestCase):
+    """Amazon (503) e ML (tráfego suspeito) barram requisições simples, mas abrem no Chrome (2026-12-03)."""
+
+    def test_navegacao_atropelada_tenta_de_novo(self):
+        from ofertas import navegador
+        page = mock.Mock()
+        page.goto.side_effect = [Exception("Page.goto: net::ERR_ABORTED at https://x"), mock.Mock(status=200)]
+        self.assertEqual(navegador.ir(page, "https://x", esperar="div.poly-card").status, 200)
+        self.assertEqual(page.goto.call_count, 2)
+        page.wait_for_selector.assert_called_once()
+
+    def test_outro_erro_de_navegacao_nao_repete(self):
+        from ofertas import navegador
+        page = mock.Mock()
+        page.goto.side_effect = Exception("Timeout 45000ms exceeded")
+        with self.assertRaises(Exception):
+            navegador.ir(page, "https://x")
+        self.assertEqual(page.goto.call_count, 1)
+
+    def test_seletor_que_nao_aparece_nao_derruba_a_leitura(self):
+        from ofertas import navegador
+        page = mock.Mock()
+        page.goto.return_value = mock.Mock(status=200)
+        page.wait_for_selector.side_effect = Exception("Timeout 10000ms")
+        self.assertEqual(navegador.ir(page, "https://x", esperar="#productTitle").status, 200)
+
+    def test_amazon_sem_chrome_volta_para_requisicao_simples(self):
+        from ofertas import navegador
+        from ofertas.sources import amazon
+        leitor = amazon._Leitor()
+        leitor._sem_navegador = False
+        req = mock.Mock()
+        req.get.return_value = mock.Mock(status_code=200, text="ok")
+        nav = mock.Mock()
+        nav.get.side_effect = navegador.NavegadorIndisponivel("sem Chrome")
+        with mock.patch.object(navegador, "Navegador", return_value=nav), \
+                mock.patch.object(amazon, "sessao", return_value=req):
+            self.assertEqual(leitor.get("https://www.amazon.com.br/s", params={"k": "x"}).text, "ok")
+            leitor.get("https://www.amazon.com.br/s", params={"k": "y"})
+        self.assertEqual(nav.get.call_count, 1)  # não tenta o Chrome de novo a cada página
+        self.assertEqual(req.get.call_count, 2)
+
+    def test_amazon_usa_o_chrome_e_espera_os_resultados(self):
+        from ofertas import navegador
+        from ofertas.sources import amazon
+        leitor = amazon._Leitor()
+        leitor._sem_navegador = False
+        nav = mock.Mock()
+        nav.get.return_value = navegador.Resposta(200, "<html/>", "https://www.amazon.com.br/s?k=x")
+        with mock.patch.object(navegador, "Navegador", return_value=nav):
+            leitor.get(amazon.URL_BUSCA, params={"k": "x"}, esperar=amazon.SELETOR_BUSCA)
+        nav.get.assert_called_once_with(amazon.URL_BUSCA, params={"k": "x"}, timeout=30, esperar=amazon.SELETOR_BUSCA)
 
 
 class NichoCadaUmNoSeuCanal(unittest.TestCase):
@@ -1797,12 +1910,17 @@ class VariedadeEmSequencia(unittest.TestCase):
         from ofertas.canais import Canal
         canal = Canal(id="f", nome="F", chat_id="-1", nichos=["ferramentas"])
         agora = time.time()
-        quatro_hoje = [("furadeira", "eletricas", agora - 20 * 3600 + i) for i in range(4)]
-        self.assertEqual(pipeline.escolher([oferta("mercadolivre", "c0", self.CHAVES[0], 100, 400)], 1, canal, quatro_hoje), [])  # 4 no dia
-        duas_eletricas = [("serra", "eletricas", agora - 900), ("solda", "eletricas", agora - 600)]
+        # parafusadeira/impacto é o carro-chefe: até 12 no dia (os outros tipos seguem com 4)
+        doze_hoje = [("furadeira", "eletricas", agora - 20 * 3600 + i) for i in range(12)]
+        self.assertEqual(pipeline.escolher([oferta("mercadolivre", "c0", self.CHAVES[0], 100, 400)], 1, canal, doze_hoje), [])
+        quatro_serras = [("serra", "eletricas", agora - 20 * 3600 + i) for i in range(4)]
+        serra = oferta("mercadolivre", "s", "Serra Circular 7 1/4 1400w Bosch", 300, 600)
+        self.assertEqual(pipeline.escolher([serra], 1, canal, quatro_serras), [])
+        duas_eletricas = [("serra", "eletricas", agora - 1200), ("solda", "eletricas", agora - 900),
+                          ("plaina", "eletricas", agora - 600)]
         esmeril = oferta("mercadolivre", "e", "Esmerilhadeira Angular 115mm 850w Makita", 200, 400)
         manual = oferta("mercadolivre", "m", "Jogo de Chaves Allen Torx 9 Peças Aço", 20, 50)
-        self.assertEqual([o.id_produto for o in pipeline.escolher([esmeril, manual], 2, canal, duas_eletricas)], ["m"])  # 3ª elétrica seguida espera
+        self.assertEqual([o.id_produto for o in pipeline.escolher([esmeril, manual], 2, canal, duas_eletricas)], ["m"])  # 4ª elétrica seguida espera
 
     def test_ar_condicionado_nao_trava_por_variedade(self):
         import time
@@ -1845,11 +1963,372 @@ class VariedadeEmSequencia(unittest.TestCase):
             n = asyncio.run(pipeline.executar_ciclo(bot))
         textos = " ".join(txt for _, txt in bot.enviados)
         self.assertEqual(n, len(bot.enviados))
-        self.assertEqual(sum(1 for t in self.CHAVES if t[:30] in textos), 1)     # das 6 chaves de impacto, só 1 saiu agora
+        # espaço de 4 posts entre dois do mesmo tipo: com 5 outros tipos para intercalar, saem 2 das 6 chaves de impacto
+        self.assertEqual(sum(1 for t in self.CHAVES if t[:30] in textos), 2)
         self.assertEqual(sum(1 for t in outros if t[:30] in textos), 5)           # os 5 outros tipos saíram todos
         detalhe = json.loads(sqlite3.connect(banco).execute("select detalhe from ciclos").fetchone()[0])
-        self.assertEqual(detalhe["ferr"]["descartes"].get("muito_parecido_em_sequencia"), 5)   # as outras 5 esperam a vez
+        self.assertEqual(detalhe["ferr"]["descartes"].get("muito_parecido_em_sequencia"), 4)   # as outras 4 esperam a vez
+
+
+class LiderNaoPassaPelaChecagemDaAmazon(unittest.TestCase):
+    def test_oferta_lider_da_shopee_e_do_ml_e_postada_no_canal_que_aceita_lider(self):
+        """Erro real de 2026-12-03: a oferta MercadoLíder/Loja Indicada passava no filtro do canal com
+        aceitar_lider, mas antes de postar caía na checagem de vendedor da Amazon (que abria a página da
+        Shopee como se fosse da Amazon) e era sempre recusada."""
+        import asyncio
+        from ofertas.canais import Canal
+        canal = Canal(id="auto", nome="Auto", chat_id="-1", nichos=["automotivo"], aceitar_lider=True)
+        brutas = [Oferta("shopee", "s1", "Aspirador Automotivo Portátil 120W Carro", "https://s.shopee.com.br/x",
+                         preco=50, preco_original=100, loja_confiavel=False, vendedor_lider=True),
+                  Oferta("mercadolivre", "m1", "Central Multimídia 7 polegadas carro", "", url_produto="https://ml/m1",
+                         preco=50, preco_original=100, loja_confiavel=False, vendedor_lider=True)]
+
+        def gerar(grupos):
+            for ofs in grupos.values():
+                for o in ofs:
+                    o.url_afiliado = f"https://meli.la/{o.id_produto}"
+
+        bot = FakeBot()
+        with mock.patch.object(config, "canais", [canal]), mock.patch.object(config, "ml_etiqueta", "padrao"),              mock.patch.object(pipeline.db, "_DB", pathlib.Path(tempfile.mkdtemp()) / "l.db"),              mock.patch.object(config, "horario_ativo", ""), mock.patch.object(config, "desconto_minimo", 25),              mock.patch.object(config, "exigir_loja_oficial", True), mock.patch.object(config, "lojas_confiaveis", "oficial"),              mock.patch.object(config, "max_posts_por_ciclo", 3), mock.patch.object(config, "espacamento_segundos", 0),              mock.patch.object(pipeline, "coletar", return_value=brutas),              mock.patch.object(pipeline.mercadolivre, "gerar_links_por_etiqueta", side_effect=gerar),              mock.patch.object(pipeline.asyncio, "sleep", new=mock.AsyncMock()),              mock.patch.object(pipeline.amazon, "vendedor_confiavel", return_value=False) as checagem,              mock.patch.object(pipeline, "avisar_dono", new=mock.AsyncMock()):
+            asyncio.run(pipeline.executar_ciclo(bot))
+        textos = " ".join(t for _, t in bot.enviados)
+        self.assertIn("Aspirador Automotivo", textos)
+        self.assertIn("Central Multimídia", textos)
+        checagem.assert_not_called()
+
+
+class FotoDoWhatsApp(unittest.TestCase):
+    """Erro real de 2026-12-03: a Evolution (no Docker) não conseguia baixar a foto da Amazon (DNS só IPv6) e o post
+    inteiro dava erro 500. Agora o bot baixa a foto e entrega em base64; se não conseguir, manda o link como antes."""
+
+    def _enviar(self, resposta_foto):
+        from ofertas import whatsapp
+        o = Oferta("amazon", "B0X", "Shampoo Automotivo 5L", "https://amzn.to/x", preco=30, preco_original=50,
+                   imagem="https://m.media-amazon.com/images/I/x.jpg")
+        chamadas = []
+        with mock.patch.object(whatsapp, "ler", return_value={"base_url": "http://evo", "instance": "i", "apikey": "k"}),              mock.patch.object(whatsapp.requests, "get", **resposta_foto),              mock.patch.object(whatsapp, "_chamar", side_effect=lambda m, rota, **corpo: chamadas.append(corpo)):
+            whatsapp.postar_oferta(o, "123@g.us", "chamada")
+        return chamadas[0]
+
+    def test_foto_vai_em_base64(self):
+        foto = mock.Mock(status_code=200, content=bytes([0xFF, 0xD8]) + b"jpeg", headers={"Content-Type": "image/jpeg"})
+        corpo = self._enviar({"return_value": foto})
+        self.assertEqual(corpo["media"], "/9hqcGVn")
+        self.assertEqual(corpo["mimetype"], "image/jpeg")
+        self.assertEqual(corpo["fileName"], "oferta.jpeg")
+
+    def test_sem_conseguir_baixar_manda_o_link(self):
+        import requests
+        corpo = self._enviar({"side_effect": requests.ConnectionError("sem rede")})
+        self.assertEqual(corpo["media"], "https://m.media-amazon.com/images/I/x.jpg")
+        self.assertNotIn("mimetype", corpo)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EstiloChamada(unittest.TestCase):
+    """Estilo "chamada" (grupos de achadinhos): frase em CAIXA ALTA, nome curto, preço redondo, cupom e link."""
+
+    def test_produto_que_vem_primeiro_no_titulo_decide_a_chamada(self):
+        from ofertas import chamadas
+        polimento = next(v for k, v in chamadas.AUTOMOTIVO if "politriz" in k)
+        frase = chamadas.escolher("Politriz Roto Orbital Sem Fio Brushless 2 Baterias 48v", "ml:1", 240.0)
+        self.assertIn(frase, polimento)  # politriz, não bateria
+        remendo = next(v for k, v in chamadas.AUTOMOTIVO if "remendo" in k)
+        self.assertIn(chamadas.escolher("Refil Para Pneu Remendo Macarrão Caixa-60", "ml:2", 22.0),
+                      [f.format(conto="").upper() for f in remendo])  # "pneu" é fraco: remendo ganha
+
+    def test_sem_grupo_usa_frase_generica_e_conto_so_em_produto_barato(self):
+        from ofertas import chamadas
+        frases = {chamadas.escolher("Kit Brinde Surpresa Xyz", f"ml:{i}", 900.0) for i in range(40)}
+        self.assertFalse(any("CONTO" in f for f in frases))
+        baratas = {chamadas.escolher("Kit Brinde Surpresa Xyz", f"ml:{i}", 69.9) for i in range(60)}
+        self.assertIn("MENOS DE 75 CONTO NISSO AQUI?", baratas)  # mostra R$ 70: "menos de 70" seria mentira
+
+    def test_mesmo_produto_sempre_recebe_a_mesma_frase_e_produtos_variam(self):
+        from ofertas import chamadas
+        titulo = "Shampoo Automotivo Com Carnaúba Concentrado 5 L"
+        self.assertEqual(chamadas.escolher(titulo, "ml:MLB1", 30), chamadas.escolher(titulo, "ml:MLB1", 30))
+        self.assertGreater(len({chamadas.escolher(titulo, f"ml:MLB{i}", 30) for i in range(100, 140)}), 4)
+
+    def test_correcoes_do_dono_nos_posts_de_08_12(self):
+        from ofertas import chamadas
+        from ofertas.nichos import relevante
+        n = ["automotivo", "moto"]
+        for titulo in ["Pneu 3.00-8 3.25-8 Carriola Carrinho Carga C/ Câmara De Ar A2",
+                       "Bico Desentupidor de Tubulação 7 Jatos para Lavadora de Alta Pressão",
+                       "Aditivo Combustível Eolys Powerflex 1l Citroën Lbrw005860",
+                       "Pedal De Apoio Estribo Biz 125 Anos 2006 A 2012 Ferro Maciço Preto",
+                       "Kit 4 Cabo Rca 1 Metro 1m Blindado Prime 5mm Dupla Blindagem",
+                       "Bloqueador Trava Suspensão Dianteira Motocross Importadas",
+                       "Par Pedaleira Traseira Honda Cg 160 Titan Fan Start 2016-24",
+                       "Kit 4 Bicos Ventil Pneu Bmw 320i X5 328i 130i X6 X1 Série M"]:
+            self.assertFalse(relevante(titulo, n, categoria="MLB1747"), titulo)
+        for titulo in ["Kit 2 Capacete Escamoteável V-pro Jet Factor Promoção Oferta",
+                       "Capa de Chuva PVC Impermeável Moto Conjunto Completo Motoqueiro",
+                       "Suporte Veicular Carro Para Celular 360 ° Giratório Universal"]:
+            self.assertTrue(relevante(titulo, n), titulo)
+        self.assertIn("VIDRO", chamadas.escolher("Prizm 500ml Vonixx - Restaurador de Vidros", "x", 28, None, n)
+                      + chamadas.escolher("Prizm 500ml Vonixx - Restaurador de Vidros", "y", 28, None, n))
+
+    def test_frases_com_condicao_so_saem_quando_o_titulo_combina(self):
+        from ofertas import chamadas
+        nichos = ["automotivo", "moto"]
+
+        def frases(titulo):
+            return {chamadas.escolher(titulo, f"ml:MLB{i}", 300, None, nichos) for i in range(300)}
+        par = frases("Kit 2 Pneus 185/60 R15 Crosswind HP010 84H")
+        self.assertTrue(any("ARO 15" in f for f in par))                       # {aro} vem do título
+        self.assertTrue(any("PAR" in f for f in par))
+        self.assertFalse(any("TODOS DE UMA VEZ" in f or "OS 4" in f for f in par))  # frase de jogo de 4, não de par
+        sem_aro = frases("Pneu Barum Bravuris 5HM")
+        self.assertFalse(any("ARO" in f or "PAR" in f.split() for f in sem_aro))
+        self.assertFalse(any("DUPLA" in f or "KIT" in f for f in frases("Shampoo Automotivo V-mol Vonixx 1,5l")))
+        self.assertTrue(any("DUPLA" in f for f in frases("Kit Shampoo V-floc 1,5L + Tira Barro V-mol")))
+        for f in par | sem_aro:                                                    # o marcador nunca aparece no post
+            self.assertNotRegex(f, r"^(PAR|JOGO4|KIT|DUPLA):|\{")
+
+    def test_cada_canal_usa_o_banco_do_seu_nicho(self):
+        from ofertas import chamadas
+        # "bota" no Country é frase de rodeio; no Ferramentas, de EPI
+        country = next(v for k, v in chamadas.COUNTRY if "texana" in k)
+        epi = next(v for k, v in chamadas.FERRAMENTAS if "abafador" in k)
+        self.assertIn(chamadas.escolher("Bota Texana Masculina Couro", "ml:1", 400, nichos=["country"]), country)
+        self.assertIn(chamadas.escolher("Bota De Segurança Bico Pvc", "ml:1", 150, nichos=["ferramentas"]), epi)
+        # jeans é o carro-chefe do Country
+        jeans = next(v for k, v in chamadas.COUNTRY if "jeans" in k)
+        self.assertIn(chamadas.escolher("Calça Jeans Masculina Ariat M4", "amazon:B1", 500, nichos=["country"]), jeans)
+        # a Amazon traduz "Boot Cut" como "Bota": com tamanho 32W x 36L, é calça
+        self.assertIn(chamadas.escolher("ARIAT Bota masculina M2 Relaxed Cole Boot Cut, Tamanho 32W x 36L", "amazon:B2",
+                                        500, nichos=["country"]), jeans)
+        # perfume árabe ganha do grupo genérico "perfume"
+        arabe = next(v for k, v in chamadas.PERFUMES if "lattafa" in k)
+        self.assertIn(chamadas.escolher("Perfume Lattafa Khamrah Edp 100ml", "ml:2", 300, nichos=["perfumes"]), arabe)
+
+    def test_frase_generica_nunca_fala_de_carro_fora_do_automotivo(self):
+        from ofertas import chamadas
+        for nicho in ("perfumes", "country", "ferramentas", "arcondicionado"):
+            frases = {chamadas.escolher("Kit Brinde Surpresa Xyz", f"x:{i}", 60, 20, nichos=[nicho]) for i in range(80)}
+            self.assertFalse(any("CARRO" in f for f in frases), nicho)
+        for f in chamadas.GENERICAS:
+            self.assertNotIn("CARRO", f.upper())
+
+    def test_nome_curto(self):
+        from ofertas.chamadas import nome_curto
+        self.assertEqual(nome_curto("Aditivo Radiador Pronto Uso Rosa 5l Paraflu Para Carros Motos E Caminhões"),
+                         "Aditivo Radiador Pronto Uso Rosa 5l")
+        self.assertEqual(nome_curto("Politriz Angular Vel. Variável Automotiva 7 Polegadas 1300w"),
+                         "Politriz Angular Vel. Variável Automotiva")  # sem o "7" solto
+        self.assertEqual(nome_curto("Alumax Limpa Alumínio + Removex Chassi 1,5l Vintex Vonixx"), "Alumax Limpa Alumínio")
+        self.assertEqual(nome_curto("Scanner Obd2 (Bluetooth) Elm327"), "Scanner Obd2 Elm327")
+
+    def _post(self, **kw):
+        from ofertas.formatter import montar_caption
+        o = Oferta("mercadolivre", "MLB9", "Aditivo Radiador Pronto Uso Rosa 5l Paraflu", "https://meli.la/abc", **kw)
+        with mock.patch.object(config, "aviso_amazon", ""):
+            return montar_caption(o, "chamada")
+
+    def test_formato_do_post(self):
+        c = self._post(preco=20.9, preco_original=34.9, cupom="OFERTAS35")
+        linhas = c.split("\n")
+        self.assertTrue(linhas[0].isupper())
+        self.assertEqual(linhas[2], "Aditivo Radiador Pronto Uso Rosa 5l")
+        self.assertIn("de R$ 34 por R$ 21", c)  # "por" pra cima e "de" pra baixo: nunca exagera a oferta
+        self.assertIn("🎟️ Use o Cupom: <b>OFERTAS35</b>", c)
+        self.assertEqual(linhas[-1], "https://meli.la/abc")
+
+    def test_desconto_que_some_no_arredondamento_mostra_so_o_por(self):
+        c = self._post(preco=32.9, preco_original=33.4)
+        self.assertIn("por R$ 33", c)
+        self.assertNotIn("de R$", c)
+
+    def test_estilo_do_canal_vence_o_do_config(self):
+        from ofertas.canais import _de_dict
+        from ofertas.formatter import montar_caption
+        canal = _de_dict({"nome": "Auto", "chat_id": "-1", "estilo_post": "Chamada"})
+        self.assertEqual(canal.estilo_post, "chamada")
+        self.assertEqual(_de_dict({"nome": "Auto", "chat_id": "-1"}).estilo_post, "")
+        o = Oferta("mercadolivre", "MLB9", "Shampoo Automotivo 5L", "https://meli.la/x", preco=30, preco_original=50)
+        with mock.patch.object(config, "estilo_post", "simples"):
+            self.assertIn("de R$ 50 por R$ 30", montar_caption(o, canal.estilo_post))
+            self.assertNotIn("de R$ 50 por R$ 30", montar_caption(o, ""))
+
+
+class IdDoProdutoML(unittest.TestCase):
+    def test_produto_up_nao_herda_o_id_da_campanha_de_ofertas(self):
+        """Erro real de 2026-12-03: todo card /up/MLBU... saía com o id da campanha (deal:MLB1599405) e o
+        bot ficava com 1 só deles por rodada."""
+        from bs4 import BeautifulSoup
+        from ofertas.sources import mercadolivre
+        card = ('<div class="poly-card"><a class="poly-component__title" href="https://www.mercadolivre.com.br/'
+                '{slug}?pdp_filters=deal%3AMLB1599405-1#polycard_client=offers">{t}</a></div>')
+        html = (card.format(slug="kit-toalha/up/MLBU3237966849", t="Kit Toalha")
+                + card.format(slug="glazy-anti-fog/up/MLBU3945289518", t="Glazy")
+                + card.format(slug="politriz/p/MLB68596101", t="Politriz"))
+        ids = [mercadolivre._parse_card(c).id_produto for c in BeautifulSoup(html, "lxml").select("div.poly-card")]
+        self.assertEqual(ids, ["MLBU3237966849", "MLBU3945289518", "MLB68596101"])
+
+
+class GrupoConcorrente(unittest.TestCase):
+    """Leitura dos posts de um grupo concorrente (pelo número do bot no WhatsApp) e comparação com o nosso canal."""
+
+    def test_le_o_post_no_formato_dos_grupos_de_achadinhos(self):
+        from ofertas.concorrente import analisar
+        p = analisar("CAPACETE FW3 GTX COM ÓCULOS INTERNO PRA RODAR SEGURO\n\nCapacete Moto GTX Star - FW3\n\n"
+                     "de R$ 808 por R$ 508 no pix\n🎟 Use o Cupom: *M4MELI*\n\nhttps://meli.la/2BACGWs")
+        self.assertEqual((p["nome"], p["preco"], p["de"], p["pix"], p["cupons"], p["loja"]),
+                         ("Capacete Moto GTX Star - FW3", 508.0, 808.0, True, ["M4MELI"], "mercadolivre"))
+        c = analisar("Cupom Shopee !\n\nR$ 5 OFF em R$ 25\n🎟️ Cupom: *H0R4D0CUP0M5*\n\nResgate aqui:\nhttps://s.shopee.com.br/5V")
+        self.assertTrue(c["so_cupom"])
+        self.assertEqual(c["cupons"], ["H0R4D0CUP0M5"])  # "Cupom Shopee" e "Resgate aqui" não são código
+        s = analisar("Mini Aspirador De Pó Portátil 3 em 1\n\nde R$ 59 por R$ 29\n\nhttps://meli.la/2g6TMSh")
+        self.assertEqual((s["chamada"], s["nome"], s["preco"]), ("", "Mini Aspirador De Pó Portátil 3 em 1", 29.0))
+
+    def test_mesmo_produto_exige_nome_parecido_de_verdade(self):
+        from ofertas.concorrente import _mesmo_produto
+        self.assertTrue(_mesmo_produto("Módulo Amplificador Taramps DS 800X4 800W RMS",
+                                       "Módulo Amplificador Taramps DS 800X4 800W RMS para Som Automotivo de 4 Canais"))
+        self.assertFalse(_mesmo_produto("Som Automotivo Bluetooth Pioneer", "Som Automotivo Pioneer Mvh X3000BT Com USB"))
+
+    def test_coleta_guarda_so_posts_e_nao_guarda_o_numero(self):
+        import pathlib
+        import sqlite3
+        import tempfile
+        from ofertas import concorrente, db
+        resp = {"messages": {"pages": 1, "records": [
+            {"key": {"id": "A1", "remoteJid": "g@g.us", "participant": "5511999990000@s.whatsapp.net"},
+             "messageTimestamp": 1765100000,
+             "message": {"imageMessage": {"caption": "FRASE\n\nProduto X\n\npor R$ 10\n\nhttps://meli.la/x"}}},
+            {"key": {"id": "A2", "remoteJid": "g@g.us", "participant": "5511999990000@s.whatsapp.net"},
+             "messageTimestamp": 1765100100, "message": {"conversation": "bom dia pessoal"}}]}}
+        banco = pathlib.Path(tempfile.mkdtemp()) / "c.db"
+        with mock.patch.object(db, "_DB", banco), \
+             mock.patch.object(concorrente, "ler", return_value=[{"nome": "X", "grupo": "g@g.us", "canal": "c"}]), \
+             mock.patch.object(concorrente.whatsapp, "configurado", return_value=True), \
+             mock.patch.object(concorrente.whatsapp, "ler", return_value={"instance": "i"}), \
+             mock.patch.object(concorrente.whatsapp, "_chamar", return_value=resp):
+            self.assertEqual(concorrente.coletar(), 1)   # "bom dia" não é post
+            self.assertEqual(concorrente.coletar(), 0)   # a mesma mensagem não entra duas vezes
+            linhas = sqlite3.connect(banco).execute("select remetente, texto from concorrente_posts").fetchall()
+        self.assertEqual(len(linhas), 1)
+        self.assertNotIn("5511", linhas[0][0])           # só um código curto, nunca o número
+
+    def test_grupo_misto_compara_so_o_que_e_do_nicho(self):
+        import datetime as dt
+        from ofertas.concorrente import _secao
+        post = "FRASE\n\n{}\n\npor R$ {}\n\nhttps://meli.la/x"
+        linhas = [("2026-12-07T10:00:00", "a", post.format("Ar Condicionado Split Inverter 12000 Btus Frio", 1900)),
+                  ("2026-12-07T10:10:00", "a", post.format("Air Fryer Mondial 4L Preta", 299)),
+                  ("2026-12-07T10:20:00", "a", post.format("Smart TV 50 Polegadas 4K", 1999))]
+        g = {"nome": "Misto", "grupo": "g@g.us", "canal": "ar-condicionado", "so_do_nicho": True}
+        txt = _secao(g, dt.date(2026, 12, 7), linhas, ["arcondicionado"], [], [])
+        self.assertIn("1 de 3 ofertas são do nicho", txt)
+        self.assertIn("Posts: eles 1 ofertas", txt)
+        self.assertNotIn("filtro barraria", txt)
+
+
+class CorrecaoAutomatica(unittest.TestCase):
+    """Todo dia o bot aprende buscas e frases com o que os concorrentes postaram (sem repostar nada)."""
+
+    def _aprender(self, posts, canal_nichos=("automotivo", "moto")):
+        import datetime as dt
+        import pathlib
+        import sqlite3
+        import tempfile
+        from ofertas import aprendizado, concorrente, db
+        pasta = pathlib.Path(tempfile.mkdtemp())
+        banco = pasta / "a.db"
+        c = sqlite3.connect(banco)
+        c.execute("CREATE TABLE concorrente_posts (id TEXT PRIMARY KEY, grupo TEXT, ts TEXT, remetente TEXT, texto TEXT)")
+        for i, t in enumerate(posts):
+            c.execute("INSERT INTO concorrente_posts VALUES (?,?,?,?,?)", (str(i), "g@g.us", "2026-12-08T10:00:00", "", t))
+        c.commit()
+        c.close()
+        canal = mock.Mock(id="automotivo", nichos=list(canal_nichos))
+        with mock.patch.object(db, "_DB", banco), mock.patch.object(aprendizado, "ARQ", pasta / "aprendido.json"), \
+             mock.patch.object(concorrente, "ler", return_value=[{"nome": "X", "grupo": "g@g.us", "canal": "automotivo"}]), \
+             mock.patch.object(config, "canais", [canal]):
+            mudou = aprendizado.aprender(dt.date(2026, 12, 8))
+            dados = aprendizado.ler()
+            from ofertas.nichos import expandir
+            from ofertas import chamadas
+            ml = expandir(["automotivo"])["ml_buscas"]
+            frase = chamadas.escolher("Amplificador Taramps TS 400", "MLB1", 300, 10, ["automotivo"])
+        return mudou, dados, ml, frase
+
+    def test_produto_sem_busca_vira_busca_e_frase_entra_no_tipo_certo(self):
+        posts = ["PRA USAR NO PROJETÃO DE SOM 😎\n\nCorneta Automotiva Bravox Sinfonia\n\npor R$ 151\n\nhttps://meli.la/x"]
+        mudou, dados, ml, _ = self._aprender(posts)
+        self.assertIn(("automotivo", "ml_buscas", "corneta automotiva bravox sinfonia"), mudou["buscas"])
+        self.assertIn("corneta automotiva bravox sinfonia", ml)           # já entra nas buscas do nicho
+        self.assertEqual(mudou["frases"], [("alto-falante", "PRA USAR NO PROJETÃO DE SOM 😎")])
+
+    def test_frase_aprendida_sai_em_produto_do_mesmo_tipo(self):
+        from ofertas import aprendizado
+        posts = [f"FRASE NOVA NUMERO {x} DO SOM\n\nTweeter Bom\n\npor R$ 50\n\nhttps://meli.la/x" for x in "ABCDE"]
+        frases_validas = ["CHEGA DE PASSAR VERGONHA COM O SOM DE FÁBRICA"]
+        with mock.patch.object(aprendizado, "frases", return_value=frases_validas * 200):
+            from ofertas import chamadas
+            saiu = {chamadas.escolher("Amplificador Taramps TS 400", f"MLB{i}", 300, 10, ["automotivo"]) for i in range(60)}
+        self.assertIn("CHEGA DE PASSAR VERGONHA COM O SOM DE FÁBRICA", saiu)
+
+    def test_o_que_nao_e_aprendido(self):
+        posts = [
+            # já coberto por busca nossa ("kit vonixx")
+            "QUERO VER SEU CARRO BRILHANDO\n\nKit Shampoo V-Floc Cera Vonixx\n\npor R$ 92\n\nhttps://meli.la/x",
+            # o nosso filtro barra (peça de um modelo só; ferramenta no grupo de carro)
+            "FAROL NOVO\n\nPar De Farol Principal Vectra 2000 2001\n\npor R$ 432\n\nhttps://meli.la/x",
+            "SÓ QUEM TEM SABE\n\nParafusadeira À Bateria Com Kit 134 Peças\n\npor R$ 220\n\nhttps://meli.la/x",
+            # frase presa ao produto deles (marca) e frase que fala do preço deles
+            "NÃO EXISTE UM MUNDO ONDE PIONEER NÃO SEJA REFERÊNCIA!!!\n\nRadio Bluetooth USB Pioneer MP3\n\npor R$ 304\n\nhttps://meli.la/x",
+            "ANTES TAVA POR QUASE MILÃO! 😳\n\nKit 2 Pneus 175 65 R14 Venom\n\npor R$ 435\n\nhttps://meli.la/x",
+        ]
+        mudou, _, _, _ = self._aprender(posts)
+        buscas = [q for _, _, q in mudou["buscas"]]
+        self.assertFalse(any("vonixx" in q or "vectra" in q or "parafusadeira" in q for q in buscas), buscas)
+        self.assertEqual(mudou["frases"], [])
+
+    def test_busca_que_eles_pararam_de_usar_expira(self):
+        import datetime as dt
+        from ofertas import aprendizado
+        d = {"buscas": {"automotivo": {"ml_buscas": [{"q": "velha", "visto": "2026-11-01", "desde": "2026-11-01"},
+                                                     {"q": "nova", "visto": "2026-12-07", "desde": "2026-12-07"}]}},
+             "frases": {}}
+        self.assertEqual(aprendizado._expirar(d, dt.date(2026, 12, 8)), 1)
+        self.assertEqual([b["q"] for b in d["buscas"]["automotivo"]["ml_buscas"]], ["nova"])
+
+
+class CuponsDosConcorrentes(unittest.TestCase):
+    """Os cupons que os grupos acompanhados divulgam são lidos sozinhos, com as condições."""
+
+    def test_le_codigo_e_condicoes_nos_formatos_dos_grupos(self):
+        from ofertas.concorrente import cupons_do_post
+        a = cupons_do_post("NOVOS CUPONS NO ML\n\n🎁 use o cupom *OFFPRATECHCASA*\n10% OFF no site em compras a partir de "
+                           "R$199, limitado a R$150\n\n🎁 use o cupom *OFERTAS*\n- 8% OFF no site em compras a partir de "
+                           "R$199, limitado a R$100\n\native aqui: https://meli.la/2NsZ61k")
+        self.assertEqual([(c["codigo"], c["pct"], c["minimo"], c["maximo"]) for c in a],
+                         [("OFFPRATECHCASA", 10, 199, 150), ("OFERTAS", 8, 199, 100)])
+        self.assertEqual(a[0]["loja"], "mercadolivre")
+        b = cupons_do_post("🚨 CUPONS LIBERADOS!! MERCADO LIVRE\n\n🎟️ CUPOMPARAVOCE\n30% OFF acima de R$1, máx R$500\n"
+                           "Na lista: https://meli.la/22Az2wD")
+        self.assertEqual((b[0]["codigo"], b[0]["pct"], b[0]["selecionados"]), ("CUPOMPARAVOCE", 30, True))
+        c = cupons_do_post("Cupom Shopee !\n\nR$ 20 OFF em R$ 60\n🎟️ Cupom: *3U4M0MU1T0*\n\nhttps://s.shopee.com.br/9zz")
+        self.assertEqual((c[0]["codigo"], c[0]["valor"], c[0]["minimo"], c[0]["loja"]), ("3U4M0MU1T0", 20, 60, "shopee"))
+
+    def test_frase_em_caixa_alta_nao_e_cupom_e_cupom_de_oferta_e_do_produto(self):
+        from ofertas.concorrente import cupons_do_post
+        self.assertEqual(cupons_do_post("CUPOM ATIVO E PREÇO LÁ EMBAIXO\n\nCaixa Trio\n\npor R$ 447\n\nhttps://meli.la/x"), [])
+        d = cupons_do_post("FRASE\n\nToalha\n\nde R$ 19 por R$ 18\n🎟 Use o Cupom: *MUITOBARATO*\n\nhttps://meli.la/x")
+        self.assertEqual((d[0]["codigo"], d[0]["produto"]), ("MUITOBARATO", True))
+
+    def test_aviso_na_hora_so_dos_cupons_novos(self):
+        from ofertas import concorrente
+        lista = [{"codigo": "A1B2", "produto": False, "vezes": 1, "loja": "mercadolivre"},
+                 {"codigo": "SOPRODUTO", "produto": True, "vezes": 1, "loja": "mercadolivre"},
+                 {"codigo": "GARAGEMPRO", "produto": True, "vezes": 5, "loja": "mercadolivre"}]
+        vistos = set()
+        with mock.patch.object(concorrente, "cupons_do_dia", return_value=lista):
+            self.assertEqual([c["codigo"] for c in concorrente.cupons_novos(vistos)], ["A1B2", "GARAGEMPRO"])
+            self.assertEqual(concorrente.cupons_novos(vistos), [])

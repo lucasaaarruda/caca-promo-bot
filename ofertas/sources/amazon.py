@@ -14,6 +14,7 @@ import time
 import requests
 from bs4 import BeautifulSoup
 
+from .. import navegador
 from ..config import DATA_DIR, config
 from ..models import Oferta
 from ..utils import parse_nota, parse_preco_br, sessao
@@ -40,7 +41,7 @@ _token = {"valor": None, "expira": 0.0}
 
 
 def e_link(url: str) -> bool:
-    return any(d in url for d in ("amazon.com.br", "amazon.com/", "amzn.to/", "amzn.eu/"))
+    return any(d in url for d in ("amazon.com.br", "amazon.com/", "amzn.to/", "amzn.eu/", "link.amazon/", "amzlinks.in/"))
 
 
 def tem_api() -> bool:
@@ -149,15 +150,44 @@ URL_BUSCA = "https://www.amazon.com.br/s"
 # filtra a listagem para itens em promoção. Sondagem 2026-08-22 (computers): os dois primeiros
 # vieram 24/24 com desconto, o terceiro 17/24; 210771958011 veio fraco (9/24) e ficou de fora.
 DEAL_TYPES = ["23565492011", "23565493011", "210771957011"]
-_sessao_amz: requests.Session | None = None
 _rodizio = 0
+PERFIL_DIR = DATA_DIR / "amazon_profile"  # perfil próprio do Chrome da Amazon (o do ML é usado pelo linkbuilder)
+SELETOR_BUSCA = 'div[data-component-type="s-search-result"]'
+SELETOR_PRODUTO = "#productTitle"
 
 
-def _sessao() -> requests.Session:
-    global _sessao_amz
-    if _sessao_amz is None:
-        _sessao_amz = sessao()  # cookies persistem entre ciclos: menos cara de robô
-    return _sessao_amz
+class _Leitor:
+    """Lê as páginas da Amazon pelo Chrome sem janela: desde ~nov/2026 a Amazon responde 503 / página de bloqueio
+    para requisições simples, mas abre normal no Chrome (mesmo PC e IP). Sem Chrome/Playwright disponível, ou com
+    fontes.amazon.navegador: false, volta às requisições simples."""
+
+    def __init__(self):
+        self._nav: navegador.Navegador | None = None
+        self._req: requests.Session | None = None
+        self._sem_navegador = not config.fonte_amazon.get("navegador", True)
+
+    def get(self, url: str, params: dict | None = None, timeout: float = 30, esperar: str | None = None):
+        if not self._sem_navegador:
+            if self._nav is None:
+                self._nav = navegador.Navegador(PERFIL_DIR)
+            try:
+                return self._nav.get(url, params=params, timeout=timeout, esperar=esperar)
+            except navegador.NavegadorIndisponivel as e:
+                self._sem_navegador = True
+                log.warning("Amazon: %s — lendo por requisições simples (a Amazon costuma barrar)", e)
+        if self._req is None:
+            self._req = sessao()  # cookies persistem entre ciclos: menos cara de robô
+        return self._req.get(url, params=params, timeout=timeout)
+
+
+_leitor: _Leitor | None = None
+
+
+def _sessao() -> _Leitor:
+    global _leitor
+    if _leitor is None:
+        _leitor = _Leitor()
+    return _leitor
 
 
 def _bloqueado(html: str) -> bool:
@@ -286,7 +316,7 @@ def _buscar_por_scraping(tarefas: list[dict]) -> list[Oferta]:
             achadas: list[Oferta] = []
             for tentativa in (1, 2):
                 try:
-                    r = s.get(URL_BUSCA, params=params, timeout=30)
+                    r = s.get(URL_BUSCA, params=params, timeout=30, esperar=SELETOR_BUSCA)
                 except Exception as e:
                     log.error("Amazon %s: %s", tarefa["rotulo"], e)
                     return list(ofertas.values())
@@ -359,7 +389,7 @@ def buscar_ofertas() -> list[Oferta]:
 # ── Conversor de link ────────────────────────────────────────────────
 
 def _expandir(url: str) -> str:
-    if "amzn.to/" in url or "amzn.eu/" in url:
+    if any(d in url for d in ("amzn.to/", "amzn.eu/", "link.amazon/", "amzlinks.in/")):
         try:
             return sessao().get(url, allow_redirects=True, timeout=20).url
         except Exception as e:
@@ -422,7 +452,7 @@ def vendedor_confiavel(o: Oferta, aceitar_global: bool = False) -> bool:
         return False
     url = o.url_produto or f"https://www.amazon.com.br/dp/{o.id_produto}"
     try:
-        r = _sessao().get(url, timeout=25)
+        r = _sessao().get(url, timeout=25, esperar=SELETOR_PRODUTO)
         if r.status_code != 200 or _bloqueado(r.text):
             log.info("Amazon não liberou a página do produto %s (HTTP %s): vendedor não verificado", o.id_produto, r.status_code)
             return False
@@ -473,7 +503,7 @@ def _tamanho_selecionado(soup) -> str | None:
 def _detalhes(url: str):
     """Scraping leve da página do produto; se a Amazon bloquear, segue sem os dados."""
     try:
-        r = _sessao().get(url, timeout=25)
+        r = _sessao().get(url, timeout=25, esperar=SELETOR_PRODUTO)
         if r.status_code != 200 or "captcha" in r.text[:3000].lower():
             log.warning("Amazon não liberou a página (%s) — postando sem título/preço", r.status_code)
             return None, None, None, None

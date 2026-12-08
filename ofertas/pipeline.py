@@ -14,8 +14,9 @@ from telegram.error import NetworkError, TimedOut
 
 from . import db, whatsapp
 from .canais import Canal
-from .nichos import (aceita_amazon_global, dias_sem_repetir, exige_loja_confiavel, parametros_diversidade,
-                     parcelamento_minimo_por_tipo, preco_maximo_por_tipo, prioritaria, relevante, tipo_de)
+from .nichos import (DIAS_CAMPEAO, aceita_amazon_global, campeao, dias_sem_repetir, exige_loja_confiavel, parametros_diversidade,
+                     parcelamento_minimo_por_tipo, preco_maximo_por_tipo, preco_referencia, prioritaria, relevante,
+                     tipo_de, TOLERANCIA_REFERENCIA)
 from .config import config, dentro_do_horario
 from .models import Oferta
 from .sources import amazon, mercadolivre, mercadolivre_api, shopee
@@ -112,6 +113,7 @@ def filtrar(ofertas: list[Oferta], canal: Canal | None = None, motivos: Counter 
     dias_nicho = dias_sem_repetir(nichos)  # nicho de catálogo pequeno (ar condicionado) repete antes
     dias = dias_nicho or max(DIAS_SIMILAR, config.nao_repetir_dias)
     recentes = [(_nucleo(t), p) for t, p in db.produtos_recentes(canal_id, dias)]
+    recentes_campeao = [(_nucleo(t), p) for t, p in db.produtos_recentes(canal_id, min(dias, DIAS_CAMPEAO))]
     tetos_tipo = preco_maximo_por_tipo(nichos)
     parcelas_min_tipo = parcelamento_minimo_por_tipo(nichos)
     aprovadas = []
@@ -137,14 +139,22 @@ def filtrar(ofertas: list[Oferta], canal: Canal | None = None, motivos: Counter 
         if exige_loja and not _loja_aceita(o, canal):
             no("vendedor_nao_verificado")
             continue  # só vendedor verificado (loja oficial)
-        if _repetido(_nucleo(o.titulo), o.preco, recentes):
+        camp = campeao(o.titulo, nichos)  # campeão de venda (Vonixx, lavadora, pneu) volta antes
+        if _repetido(_nucleo(o.titulo), o.preco, recentes_campeao if camp else recentes):
             no("mesmo_produto_ja_postado")
             continue  # o mesmo produto (outro vendedor, cor, tamanho) que este canal já postou há pouco
-        if db.ja_postada(f"{canal_id}|{o.uid}", dias_nicho or config.nao_repetir_dias):
+        dias_post = dias_nicho or config.nao_repetir_dias
+        if db.ja_postada(f"{canal_id}|{o.uid}", min(dias_post, DIAS_CAMPEAO) if camp else dias_post):
             no("ja_postado")
             continue
+        # nicho com tabela de preço de mercado (ar condicionado por BTU): o preço manda, não só o % do "de"
+        ref = preco_referencia(o.titulo, nichos)
+        if ref and o.preco > ref * TOLERANCIA_REFERENCIA:
+            no("preco_acima_da_referencia")
+            continue  # "de" inflado: 40% off num aparelho que segue caro não é oferta
+        bom_preco = bool(ref and o.preco <= ref)
         dmin = min(desconto_min, DESCONTO_MIN_PRIORITARIO) if desconto_min and prioritaria(o.titulo, nichos) else desconto_min
-        if dmin and (o.desconto or 0) < dmin:
+        if dmin and (o.desconto or 0) < dmin and not bom_preco:
             if canal and canal.aceitar_sem_desconto and not o.desconto and _sem_desconto_ok(o, nichos):
                 if not _muito_vendido(o) and _preco_alto(o):
                     no("preco_acima_do_menor_visto")
@@ -400,7 +410,8 @@ def escolher(ofertas: list[Oferta], n: int, canal: Canal | None = None, hist: Hi
     agora = time.time()
     filas: dict[str, list[Oferta]] = {}
     chaves = canal.nichos if canal else []
-    ordem_de = lambda o: (prioritaria(o.titulo, chaves), o.desconto or 0)  # prioritárias (jeans importado) primeiro
+    # prioritárias (jeans importado) primeiro; depois os campeões de venda (Vonixx, lavadora, pneu)
+    ordem_de = lambda o: (prioritaria(o.titulo, chaves), campeao(o.titulo, chaves), o.desconto or 0)
     for o in sorted(ofertas, key=ordem_de, reverse=True):
         filas.setdefault(o.plataforma, []).append(o)
     ordem = sorted(filas.values(), key=lambda f: ordem_de(f[0]), reverse=True)
@@ -584,7 +595,9 @@ async def executar_ciclo(bot: Bot) -> int:
             if not link:
                 log.warning("Sem link de afiliado, pulando: %s", o.titulo[:60])
                 continue
-            if _exige_loja(c) and o.loja_confiavel is not True:
+            # só Amazon: ML e Shopee já tiveram a loja decidida no filtro (oficial, ou líder/indicada no canal que aceita);
+            # sem esse teste, a oferta "líder" da Shopee/ML era aberta como página da Amazon e sempre recusada
+            if o.plataforma == "amazon" and _exige_loja(c) and o.loja_confiavel is not True:
                 if not await asyncio.to_thread(amazon.vendedor_confiavel, o, aceita_amazon_global(c.nichos)):
                     log.info("Amazon: vendedor não confirmado como Amazon, pulando (%s): %s", c.nome, o.titulo[:60])
                     motivos[c.id]["amazon_vendedor_nao_confirmado"] += 1
@@ -597,10 +610,10 @@ async def executar_ciclo(bot: Bot) -> int:
             try:
                 o_final = replace(_aplicar_cupom_canal(o, c), url_afiliado=link)
                 if c.telegram_ativo:
-                    await postar_oferta(bot, o_final, c.chat_id)
+                    await postar_oferta(bot, o_final, c.chat_id, estilo=c.estilo_post, nichos=c.nichos)
                 if c.whatsapp_grupo and c.whatsapp_ativo and whatsapp.configurado():
                     try:
-                        await asyncio.to_thread(whatsapp.postar_oferta, o_final, c.whatsapp_grupo)
+                        await asyncio.to_thread(whatsapp.postar_oferta, o_final, c.whatsapp_grupo, c.estilo_post, c.nichos)
                     except Exception as e:
                         log.error("Falha ao postar no WhatsApp (%s): %s", c.nome, e)
                         db.registrar_evento("falha_post_whatsapp", f"{c.id}: {e}")

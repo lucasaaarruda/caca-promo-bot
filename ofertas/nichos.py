@@ -18,6 +18,31 @@ from .caminhos import DATA_DIR
 ARQ_SELECAO = DATA_DIR / "nichos.json"
 
 # chave -> {emoji, nome, ml{id:nome}, amazon_dep{alias:nome}, amazon_buscas[], shopee[]}
+# ── peça/acessório de UM modelo ou de uma marca (o dono pediu: "itens tão específicos não devem ter") ──
+# Vale para os nichos automotivo e moto (o canal aceita um item se QUALQUER nicho dele aceitar)
+_MODELOS_MOTO = [
+    r"\b(?:cg|titan|biz|bros|pcx|xre|crf|cbx|ybr|xtz|nxr|lander|crosser|twister|tenere|nmax|xmax|hornet|crypton"
+    r"|burgman|intruder|dafra|shineray|haojue)\b",
+    r"\b(?:factor|fazer|fan|start|pop|cb|mt|yes|neo|lead|elite|sh|ninja|xj6)\s?-?\d{2,4}\b",
+]
+# UMA marca de carro/moto no título = feito para aquela marca ("Bicos Ventil Bmw 320i", "Eolys Citroën", "Óleo Original
+# Gm"). Duas ou mais ("Bateria Moura para Honda, Yamaha e Mais") ou "universal" = serve em qualquer um
+_MARCAS = (r"(?:bmw|audi|mercedes|volvo|porsche|land rover|jeep|toyota|honda|hyundai|chevrolet"
+           r"|volkswagen|vw|fiat|ford|renault|nissan|citroen|peugeot|mitsubishi|kia|chery|byd|gm|yamaha|suzuki|kawasaki)")
+_MARCA_ESPECIFICA = (r"^(?!.*\buniversa(?:l|is)\b)(?!.*\b(" + _MARCAS + r")\b.*\b(?!\1\b)" + _MARCAS + r"\b)"
+                     r".*\b" + _MARCAS + r"\b")
+_FORA_DO_CARRO = [
+    r"\bcabos?\b.*\brca\b|\brca\b.*\bcabos?\b",                              # cabo RCA: o dono não quer no grupo
+    r"\b(?:carriola|carrinho de mao|carrinho de carga|carrinho plataforma)\b",  # pneu de carriola
+    r"\b(?:desentupidor|desentupidora|tubulacao|esgoto)\b",                    # bico desentupidor de cano
+    r"\b(?:trava|bloqueador)\b.*\bsuspensao\b",                                 # trava de suspensão de motocross
+    r"\bfechadura\b",                                                           # fechadura de um baú/porta específico
+    r"\beolys\b",
+    r"\b(?:troller|rampage)\b",                                                 # modelos de carro (os outros estão em "excluir")
+]
+ESPECIFICOS = _MODELOS_MOTO + [_MARCA_ESPECIFICA] + _FORA_DO_CARRO
+
+
 NICHOS: dict[str, dict] = {
     "tecnologia": {
         "emoji": "💻", "nome": "Tecnologia e Eletrônicos",
@@ -94,22 +119,40 @@ NICHOS: dict[str, dict] = {
                       "espuma ativa lava jato", "aromatizante automotivo", "capa de volante", "carregador veicular",
                       "tweeter jbl selenium", "lavadora alta pressão wap", "shampoo automotivo",
                       "pneu aro 13", "pneu aro 14", "pneu aro 15", "fita led interior carro", "escova detalhamento automotivo",
-                      "amortecedor porta-malas", "palheta limpador para-brisa", "pastilha de freio",
+                      "palheta limpador para-brisa",
                       "espuma mágica proauto", "kit limpeza interna vonixx", "restaurax vonixx", "v-floc vonixx",
                       "liqui moly aditivo", "fluido de freio dot 4", "macaco hidráulico jacaré", "tacômetro conta-giros",
                       "difusor de escape eletrônico", "volante esportivo deep dish", "canhão de espuma snow foam",
                       "quebra-sol para-brisa", "inversor de energia automotivo", "carregador veicular retrátil",
                       "multimídia carplay 7 polegadas", "lavadora portátil alta pressão bateria",
                       "aspirador automotivo portátil", "luz led interior carro", "cheirinho para carro",
-                      "kit lavagem caraíva", "cera alien", "selante de pneus gloss", "limpa alumínio vintex alumax"],
+                      "kit lavagem caraíva", "cera alien", "selante de pneus gloss", "limpa alumínio vintex alumax",
+                      # o que mais sai no Achado De Carro #392 (posts de 30/11 a 07/12/2026): limpeza, lavadora,
+                      # pneu, auxiliar de partida, macaco — coisa que qualquer dono de carro compra, sem depender do modelo
+                      "kit vonixx", "v-mol vonixx", "sintra pro vonixx", "shampoo vonixx", "kit lavagem automotiva",
+                      "lavadora alta pressão karcher", "lavadora alta pressão", "extratora portátil",
+                      "auxiliar de partida", "carregador de bateria automotiva", "compressor de ar portátil carro",
+                      "macaco hidráulico", "cavalete automotivo", "pneu aro 16", "pneu aro 17", "kit 2 pneus", "kit 4 pneus",
+                      "glaco repelente de chuva", "suporte celular carro", "câmera veicular", "aspirador portátil carro",
+                      # o que o Achado De Carro #53 posta e nós não buscávamos (comparação de 08/12/2026): som automotivo
+                      # (~15% dos posts deles), óleo, politriz, microfibra, alarme, filtro de cabine
+                      "amplificador taramps", "módulo amplificador automotivo", "processador de áudio taramps",
+                      "rádio automotivo bluetooth pioneer", "central multimídia 1 din", "caixa amplificada slim",
+                      "caixa trio som automotivo", "fonte automotiva stetsom", "tweeter eros", "tweeter qvs",
+                      "óleo motul 5w40", "kit troca de óleo", "politriz automotiva", "politriz a bateria",
+                      "pano microfibra automotivo", "luva microfibra lavagem", "toalha de secagem automotiva",
+                      "desengraxante vonixx", "pretinho vonixx shiny", "alarme automotivo pósitron", "filtro de cabine",
+                      "higienizador ar condicionado automotivo", "carregador de bateria trafotron", "desengripante spray",
+                      "organizador porta malas", "caneta reparadora pintura automotiva", "bomba de ar portátil pneu"],
         # subcategorias do ML (árvore pública): cada uma tem a sua página de ofertas
         "ml": {"MLB188063": "Limpeza Automotiva", "MLB3381": "Som Automotivo",
-               "MLB22693": "Peças de Carros", "MLB1747": "Acessórios de Carros",
+               "MLB1747": "Acessórios de Carros",
                "MLB456111": "Lubrificantes e Fluidos", "MLB2239": "Segurança Veicular",
                "MLB2238": "Pneus e Acessórios",
                # subcategorias: cada uma tem a sua própria página de ofertas (a da categoria-mãe mostra só ~48)
-               "MLB2228": "Iluminação", "MLB63532": "Escapamentos", "MLB191834": "Filtros", "MLB6789": "Freios",
-               "MLB22648": "Suspensão e Direção", "MLB2220": "Baterias",
+               # sem Peças de Carros, Escapamentos, Filtros, Freios e Suspensão e Direção: quase tudo lá é peça de um
+               # modelo só (caixa de direção do Palio, bandeja do Gol), que ninguém do grupo compra (41% dos posts em 12/2026)
+               "MLB2228": "Iluminação", "MLB2220": "Baterias",
                "MLB271120": "Guinchos", "MLB60657": "Chaves",
                "MLB114675": "Acessórios Exteriores", "MLB114676": "Acessórios Interiores",
                "MLB433258": "Boinas", "MLB263726": "Ceras", "MLB263728": "Polidor", "MLB263727": "Panos",
@@ -118,11 +161,16 @@ NICHOS: dict[str, dict] = {
         "ml_confiavel": True,  # a categoria já prova que é do nicho: só as exclusões valem
         "amazon_dep": {"automotive": "Automotivo"},
         "amazon_buscas": ["shampoo automotivo", "cera automotiva", "aspirador automotivo", "multimídia carplay",
-                          "kit lavagem automotiva", "aditivo combustível", "aromatizante carro"],
+                          "kit lavagem automotiva", "aditivo combustível", "aromatizante carro", "vonixx",
+                          "lavadora alta pressão", "auxiliar de partida", "macaco hidráulico", "compressor de ar portátil",
+                          "amplificador automotivo", "rádio automotivo bluetooth", "politriz automotiva", "óleo motul"],
         "shopee": ["acessório carro", "suporte veicular", "capacete", "cheirinho carro", "aspirador automotivo",
                    "multimídia carplay", "capa de volante", "carregador veicular", "quebra-sol para-brisa",
                    "shampoo automotivo", "kit lavagem carro", "pneu aro 14", "lâmpada led carro",
-                   "difusor de escape", "inversor de energia automotivo"],
+                   "difusor de escape", "inversor de energia automotivo", "kit vonixx", "lavadora alta pressão",
+                   "auxiliar de partida", "compressor portátil carro", "kit limpeza automotiva", "macaco hidráulico",
+                   "pneu aro 15", "aspirador portátil carro", "suporte celular carro", "amplificador taramps",
+                   "rádio automotivo bluetooth", "politriz automotiva", "pano microfibra automotivo"],
         # relevância (Amazon/Shopee): o título precisa conter um destes termos (palavra inteira, sem acento)...
         "termos": ["carro", "carros", "automotivo", "automotiva", "automotivos", "veicular", "veiculo", "veiculos",
                    "moto", "motos", "motocicleta", "capacete", "pneu", "pneus", "calibrador",
@@ -156,7 +204,14 @@ NICHOS: dict[str, dict] = {
                    "inversor de energia", "inversor veicular", "tacometro", "conta giros", "conta-giros", "pneu pretinho", "pretinho para pneu",
                    "revitalizador de pneu", "revitalizador de plastico", "restaurador de plastico", "descontaminante",
                    "organizador de porta malas", "organizador de porta-malas", "macaco jacare",
-                   "lavadora portatil", "mangueira para lavadora", "limpa estofado automotivo"],
+                   "lavadora portatil", "mangueira para lavadora", "limpa estofado automotivo", "cavalete automotivo",
+                   "extratora", "glaco", "repelente de chuva",
+                   # som, óleo e química que o Achado De Carro #53 posta sem dizer "carro" no título
+                   "taramps", "stetsom", "pioneer", "bomber", "processador de audio", "caixa amplificada", "som amplificada", "caixa trio",
+                   "filtro ar condicionado", "ar condicionado cabine",
+                   "amplificador automotivo", "modulo amplificador", "radio automotivo", "auto radio", "radio bluetooth usb",
+                   "desengripante", "troca de oleo", "filtro de cabine", "higienizador de ar condicionado", "yamalube",
+                   "lubrax", "trafotron", "positron", "toalha de secagem", "filtro de ar esportivo"],
         # ...e não pode conter nenhum destes (palavras que enganam: cueca "microfibra", celular "Moto G"...)
         "excluir": ["biblia", "livro", "livros", "colorir", "brinquedo", "brinquedos", "boneca", "pelucia",
                     "facial", "fps", "hidratante", "capilar", "cabelo", "finalizador",  # pele e cabelo ("selante" casava com selante capilar)
@@ -169,27 +224,62 @@ NICHOS: dict[str, dict] = {
                     "poste de ferro", "limitador de vaga", "redutor de engrenagem", "fresa quimica",  # nada a ver com carro
                     "chapeu", "louca", "lava louca",  # boina de chapéu e detergente de louça casavam com "boina"/"pastilha" ("Ultra Fluido" casava com fluido de freio)
                     "mobile", "hot wheels", "devocional", "romance", "cafe com deus", "motorola", "moto g",
-                    "celular", "smartphone", "cueca", "cuecas", "badminton", "oculos de sol", "aspirador vertical", "aspirador de po vertical", "passapano",
+                    "smartphone", "cueca", "cuecas", "badminton", "oculos de sol", "aspirador vertical", "aspirador de po vertical", "passapano",
                     # moto é outro nicho (ver "moto" abaixo): modelos, peças e acessórios exclusivos de moto
                     "carenagem", "paralama", "cg", "titan", "bros", "biz", "pcx", "xre", "crf", "cbx", "ybr", "xtz", "nxr",
                     "yamaha", "suzuki", "kawasaki", "motocross", "enduro", "motoqueiro", "motoboy", "moto honda",
                     "para moto", "de moto", "capacete", "viseira", "bau moto", "top case", "intercomunicador",
                     # ferramenta e EPI têm canal próprio (nicho "ferramentas"): nunca no automotivo, nem pela categoria do ML
-                    "parafusadeira", "furadeira", "esmerilhadeira", "esmeril", "lixadeira", "serra",
+                    "parafusadeira", "esmerilhadeira", "esmeril", "serra",
                     "serrote", "plaina", "martelete", "rompedor", "soprador termico", "solda", "soldador", "soldagem", "inversora",
-                    "chave de impacto", "jogo de soquetes", "catraca", "bits", "broca", "brocas", "alicate", "torquimetro",
+                    "chave de impacto", "jogo de soquetes", "bits", "broca", "brocas", "alicate", "torquimetro",
                     "jogo de chaves", "jogo de chave", "chave allen", "chave torx", "chave combinada", "chave de fenda",
-                    "nivel laser", "nivel a laser", "trena", "multimetro", "pistola de pintura", "painel de secagem", "secagem",
+                    "nivel laser", "nivel a laser", "trena", "multimetro", "pistola de pintura", "painel de secagem",
                     "compressor de ar eletrico", "epi", "mascara", "mascaras", "respirador", "pff2", "protecao auditiva",
                     "protetor auricular", "tiro", "colete", "colete refletivo", "luva de trabalho", "luva de seguranca",
-                    "luva nitrilica", "oculos de protecao", "botina de seguranca", "bota de seguranca", "capacete de seguranca"],
+                    "oculos de protecao", "botina de seguranca", "bota de seguranca", "capacete de seguranca",
+                    # peça que só serve num carro: 41% dos nossos posts (12/2026) contra 1% no Achado De Carro #392
+                    "gol", "palio", "uno", "corsa", "celta", "fiesta", "hb20", "onix", "prisma", "saveiro", "siena",
+                    "strada", "voyage", "civic", "corolla", "hilux", "ranger", "l200", "toro", "compass",
+                    "renegade", "s10", "amarok", "frontier", "sandero", "logan", "duster", "ecosport", "kicks", "cronos",
+                    "argo", "mobi", "parati", "vectra", "astra", "meriva", "zafira", "agile", "cobalt", "kwid", "creta",
+                    "tucson", "sportage", "nivus", "virtus", "t-cross", "jetta", "golf", "sprinter", "pajero", "tiggo", "fastback", "doblo", "fiorino", "montana", "chevette", "kombi", "captiva", "picanto", "lancer",
+                    "sw4", "bravo", "stilo", "tracker", "cruze", "haval", "hilux sw4", "c180", "c200", "fusca",
+                    "caixa de direcao", "caixa direcao", "caixa setor", "setor de direcao", "coluna de direcao",
+                    "bomba de direcao", "bomba direcao", "direcao hidraulica", "direcao eletrica", "cabecote", "bandeja",
+                    "bieleta", "para choque", "parachoque", "para-choque", "lameiro", "apara barro", "aparabarro",
+                    "para barro", "parabarro", "guarda po", "macaneta", "alternador", "motor de partida", "homocinetica",
+                    "coletor", "pistao", "polia", "embreagem", "retentor", "cubo de roda", "semi eixo", "trambulador", "tensor",
+                    "bomba de agua", "condensador", "flange", "borracha da porta", "pastilha", "disco de freio",
+                    "amortecedor dianteiro", "amortecedor traseiro", "kit amortecedor", "lego",
+                    "controladora", "dj"],  # Pioneer de DJ
         # pneu de moto pela medida (140/70-17, 90/90-19: hífen antes do aro); pneu de carro usa "R" (175/70R14).
         # Bicicleta (pneu, câmara de ar, colete) vem pela categoria "Pneus e Acessórios" do ML: barra quando o título é de
         # bike e não cita carro ("Compressor Portátil para Carro, Moto e Bike" continua passando)
         "excluir_regex": [r"(?<!\d)\d{2,3} \d{2,3}-\d{2}(?!\d)",
+                          # faixa de anos ("2008 a 2016", "2013-2017", "2017 2018"): peça/acessório de um modelo só
+                          r"\b(?:19|20)\d\d\s*(?:a|ate|-)?\s*(?:19|20)\d\d\b", r"\b(?:19|20)\d\d\s*(?:a|ate|-)\s*\d\d\b",
+                          r"\b(?:19|20)\d\d\s+\d\d\s+\d\d\b", r"\b(?:apos|ano|desde)\s+(?:19|20)\d\d\b",
+                          # celular e ferramenta ficam de fora, menos o que é de carro: suporte de celular, politriz,
+                          # cinta com catraca, luva do kit Vonixx
+                          r"^(?!.*\b(?:suporte|veicular|carregador|para-brisa|painel)\b).*\bcelular(?:es)?\b",
+                          r"^(?!.*\b(?:politriz|polidora|polimento|boinas?)\b).*\b(?:lixadeiras?|furadeiras?)\b",
+                          r"^(?!.*\b(?:cintas?|amarracao)\b).*\bcatracas?\b",
+                          r"^(?!.*\b(?:vonixx|automotiv[ao]s?|carros?)\b).*\bluvas? nitrilicas?\b",
+                          # secagem de pintura/cabelo fica fora; toalha de secagem é lavagem de carro
+                          r"^(?!.*\b(?:toalhas?|panos?|flanelas?|microfibra)\b).*\bsecagem\b",
                           r"^(?!.*\b(?:carro|carros|veicular|automotiv[ao]s?|automovel|automoveis|partida)\b)"
-                          r".*\b(?:bike|bikes|bicicleta|bicicletas|mtb|ciclismo|ciclista)\b"],
-        "diversidade": {"espaco": 6, "max_dia": 4, "familia_janela": 4, "familia_max": 2},
+                          r".*\b(?:bike|bikes|bicicleta|bicicletas|mtb|ciclismo|ciclista)\b"] + ESPECIFICOS,
+        # o grupo de referência posta ~18 limpeza, ~7 pneus e ~4 lavadoras por dia: o teto de 4/dia por tipo sufocava
+        # justamente o que mais vende
+        "diversidade": {"espaco": 4, "max_dia": 4, "familia_janela": 4, "familia_max": 3,
+                        "max_dia_por_tipo": {"shampoo-limpeza": 16, "cera-polidor": 8, "lavadora": 8, "pneu": 10,
+                                             "fonte-carregador": 6, "bateria": 6, "macaco-estepe": 6}},
+        # campeões de venda: saem na frente na fila e podem voltar ao canal depois de DIAS_CAMPEAO
+        # (o grupo de referência repete Vonixx e pneus até 5x na semana)
+        "campeoes": ["vonixx", "v-floc", "v-mol", "sintra", "lavadora", "lava jato", "alta pressao", "karcher", "wap",
+                     "pneu", "pneus", "auxiliar de partida", "macaco", "kit lavagem", "snow foam", "compressor",
+                     "aspirador", "glaco", "extratora"],
         "tipos": [
             ("lavadora", "estetica", ["lavadora", "lava jato", "hidrolavadora", "canhao de espuma", "snow foam", "pistola de espuma",
                                       "mangueira para lavadora", "bicos para lavadora"]),
@@ -228,7 +318,10 @@ NICHOS: dict[str, dict] = {
         "ml_buscas": ["jaqueta country", "camisa country", "bota country", "boné country", "calça country feminina",
                       "chapéu country", "cinto country", "bota texana", "camisa western", "fivela rodeio",
                       "calça wrangler", "bolsa country", "chapéu cowboy", "colete country",
-                      "calça jeans country masculina", "camisa agro brk", "calça ariat"],
+                      "calça jeans country masculina", "camisa agro brk", "calça ariat",
+                      # o Cupom Country #11 também posta lida com cavalo e Ralph Lauren (o dono quer todos os tipos deles)
+                      "suplemento para cavalo", "kit limpeza cavalo", "escova para cavalo", "cabresto", "manta para cavalo",
+                      "sela para cavalo", "rédea", "boné ralph lauren", "camisa polo ralph lauren"],
         # categorias do ML onde ficam botas, bonés/chapéus, cintos, calças, camisas, jaquetas e camisetas
         "ml": {"MLB272202": "Botas", "MLB430275": "Bonés, Chapéus e Boinas", "MLB190393": "Cintos",
                "MLB188065": "Calças", "MLB107292": "Camisas", "MLB108803": "Casacos e Jaquetas",
@@ -257,7 +350,11 @@ NICHOS: dict[str, dict] = {
                    # marcas de moda country/rodeio
                    "wrangler", "ariat", "cinch", "rock and roll", "rock roll", "rock&roll", "selff", "stetson",
                    "resistol", "justin boots", "tony lama", "twisted x", "durango", "ranch road", "tassa",
-                   "zenz", "mcountry", "texas farm", "brk", "agro", "fazendeiro"],
+                   "zenz", "mcountry", "texas farm", "brk", "agro", "fazendeiro", "ralph lauren", "polo ralph lauren"],
+        # passam SEM precisar de um produto de moda: a lida com cavalo que o Cupom Country #11 posta
+        "aceitar_sozinhos": ["cavalo", "cavalos", "equino", "equinos", "equina", "ranilha", "casqueamento", "cabresto",
+                             "selaria", "sela para cavalo", "manta para cavalo", "baixeiro", "redea", "redeas", "cabecada",
+                             "espora", "esporas", "peitoral para cavalo", "horse"],
         "produtos": ["bota", "botina", "boot", "bone", "chapeu", "hat", "camisa", "camiseta", "camisao", "shirt", "blusa",
                      "regata", "calca", "jeans", "bermuda", "jaqueta", "colete", "casaco", "cinto", "fivela", "bolsa",
                      "mochila", "lenco", "vestido", "saia", "macacao", "conjunto", "cueca", "meia", "gravata", "pochete"],
@@ -284,6 +381,8 @@ NICHOS: dict[str, dict] = {
             ("calca", "roupa", ["calca", "jeans", "bermuda", "macacao", "vestido", "saia"]),
             ("bota", "calcado", ["bota", "botina", "texana", "boot"]),
             ("bolsa", "acessorio", ["bolsa", "mochila", "lenco", "pochete"]),
+            ("cavalo", "lida", ["cavalo", "cavalos", "equino", "equina", "ranilha", "cabresto", "sela", "baixeiro",
+                                "redea", "cabecada", "espora", "horse"]),
         ],
         "desconto_sugerido": 20,
     },
@@ -296,7 +395,13 @@ NICHOS: dict[str, dict] = {
                       "perfume versace", "perfume natura", "perfume boticário", "perfume issey miyake",
                       "perfume contratipo", "perfume nicho", "perfume oud", "perfume maison alhambra",
                       "perfume fragrance world", "perfume swiss arabian", "perfume calvin klein", "perfume gucci",
-                      "perfume prada", "perfume tom ford", "perfume in the box", "perfume victoria's secret"],
+                      "perfume prada", "perfume tom ford", "perfume in the box", "perfume victoria's secret",
+                      # o que a Versátil Perfumes posta (comparação de 08/12/2026)
+                      "perfume club de nuit intense", "perfume afnan 9pm", "perfume rasasi hawas", "perfume fahad",
+                      "perfume lattafa asad", "perfume lattafa khamrah", "perfume natura kaiak", "perfume natura homem",
+                      "perfume natura una", "perfume eudora", "perfume antonio banderas", "perfume 212 men",
+                      "perfume jean paul gaultier scandal", "perfume nautica voyage", "perfume hugo boss bottled",
+                      "perfume invictus", "perfume boticário malbec", "perfume floratta"],
         "ml": {"MLB6284": "Perfumes"},
         "ml_confiavel": True,
         "amazon_dep": {"beauty": "Beleza"},
@@ -317,6 +422,8 @@ NICHOS: dict[str, dict] = {
                    "arabian oud", "khadlaj", "french avenue", "zimaya", "pendora", "paris corner", "emper",
                    "ard al zaafaran", "nabeel", "rave now", "al wataniah", "ahmed al maghribi", "my perfumes",
                    "riiffs", "gulf orchid", "asgharali", "oudh", "oud",
+                   # linhas árabes que eles postam só pelo nome ("FAHAD 80ML", "HAWAS KOBRA 100ML")
+                   "club de nuit", "hawas", "fahad", "9pm", "khamrah", "asad", "badee al oud", "yara",
                    # nicho e luxo (perfumaria pura)
                    "creed", "parfums de marly", "xerjoff", "amouage", "initio", "mancera", "montale", "nishane",
                    "kilian", "maison francis kurkdjian", "frederic malle", "penhaligon", "memo paris", "byredo",
@@ -430,12 +537,29 @@ NICHOS: dict[str, dict] = {
                       "estação de solda", "compressor de ar", "pistola de pintura", "serra copo", "disco de corte", "alicate amperímetro",
                       "nível a laser", "trena a laser", "morsa de bancada", "rebitadeira", "grampeador", "refletor led",
                       "chave de impacto", "lixadeira", "micro retífica", "furadeira de bancada", "kit de ferramentas completo",
-                      "chiaperini", "tafort", "ferramentas chiaperini", "ferramentas tafort"],
+                      "chiaperini", "tafort", "ferramentas chiaperini", "ferramentas tafort",
+                      # o que mais sai de ferramenta no Achado De Carro #392 (30/11 a 07/12/2026): parafusadeira e chave de
+                      # impacto a bateria, jogo de soquetes com catraca, esmerilhadeira, soprador térmico
+                      "chave de impacto 48v brushless", "chave de impacto 21v", "parafusadeira 48v 2 baterias",
+                      "parafusadeira furadeira 12v", "parafusadeira de impacto", "the black tools", "kinetx", "ironhoof",
+                      "wap parafusadeira", "bosch parafusadeira", "kit soquetes catraca", "jogo de soquetes 1/2",
+                      "jogo de chave combinada", "esmerilhadeira bosch gws 700", "esmerilhadeira angular",
+                      "soprador térmico 2000w", "chave de catraca elétrica", "torquímetro de estalo", "pistola de pintura elétrica",
+                      "kit alicates", "alicate de pressão", "mini motosserra a bateria", "kit ferramentas com parafusadeira",
+                      "carrinho de ferramentas", "jogo de brocas bosch",
+                      # o que o Radar de Ferramenta #35 posta e nós não buscávamos (comparação de 08/12/2026)
+                      "kit terminais com alicate crimpador", "kit eletricista crimpador", "alicate decapador",
+                      "saca parafuso quebrado", "jogo de machos com vira macho", "caixa organizadora dewalt",
+                      "pochete porta ferramentas", "desengripante starrett", "escova de aço circular furadeira",
+                      "roçadeira a bateria", "serra circular brushless", "moto serra a bateria", "sapato de segurança",
+                      "espátula multiuso", "chave de impacto brushless 650nm"],
         "amazon_dep": {"tools": "Ferramentas"},
         "amazon_buscas": ["parafusadeira", "kit de ferramentas", "jogo de chaves", "furadeira", "alicate", "maleta de ferramentas",
-                          "chiaperini", "tafort"],
+                          "chiaperini", "tafort", "chave de impacto", "esmerilhadeira", "jogo de soquetes", "soprador térmico"],
         "shopee": ["kit de ferramentas", "jogo de chaves", "chave torx allen", "parafusadeira", "alicate", "maleta de ferramentas",
-                   "trena", "multímetro", "ferro de solda", "bolsa de ferramentas", "chiaperini", "tafort"],
+                   "trena", "multímetro", "ferro de solda", "bolsa de ferramentas", "chiaperini", "tafort",
+                   "chave de impacto brushless", "parafusadeira 48v", "esmerilhadeira angular", "soprador térmico",
+                   "jogo de soquetes catraca", "jogo de chave combinada"],
         # relevância (Amazon/Shopee e buscas): título com algum destes termos (frases específicas: "luva", "máscara" e
         # "lixa" sozinhas pegariam boxe, cosmético e lixa de unha)
         "termos": [
@@ -444,7 +568,7 @@ NICHOS: dict[str, dict] = {
             "bolsa de ferramentas", "organizador de ferramentas", "organizador com divisorias", "painel perfurado", "painel de ferramentas",
             "bancada de trabalho", "carrinho de ferramentas", "gaveteiro de ferramentas", "cartucheira",
             "chave de fenda", "chaves de fenda", "chave philips", "chave phillips", "jogo de chaves", "chave de precisao", "chaves de precisao",
-            "chave inglesa", "chave combinada", "chaves combinadas", "chave allen", "chave torx", "chave de boca", "chave estrela",
+            "chave inglesa", "chave combinada", "chaves combinadas", "jogo de chave", "chave boca e estrela", "motosserra", "chave allen", "chave torx", "chave de boca", "chave estrela",
             "chave fixa", "chave biela", "chave grifo", "grifo", "chave canhao", "chave de impacto", "torquimetro", "soquete", "soquetes", "catraca",
             "martelo", "marreta", "talhadeira", "formao", "alicate", "alicates", "alicate amperimetro", "alicate de pressao",
             "estilete", "serrote", "arco de serra", "serra manual", "trena", "fita metrica", "nivel de bolha", "nivel a laser", "esquadro",
@@ -466,6 +590,10 @@ NICHOS: dict[str, dict] = {
             "capacete de seguranca", "bota de seguranca", "botina de seguranca", "colete refletivo", "cinto de seguranca",
             "lanterna de cabeca", "lanterna tatica", "refletor led", "extensao eletrica", "filtro de linha", "adaptador de tomada",
             "escada dobravel", "escada multifuncional", "ima telescopico", "caneta teste", "caneta de teste", "detector de tensao",
+            # vistos no Radar de Ferramenta #35 sem nenhum termo acima no título
+            "moto serra", "rocadeira", "aparador de grama", "sapato de seguranca", "ferro para solda", "crimpador",
+            "alicate crimpador", "terminais", "saca parafuso", "vira macho", "escova de aco", "cortina para solda",
+            "kit eletricista", "decapador",
         ],
         # barra o que se parece com ferramenta mas não é (brinquedo, manicure, culinária...)
         "excluir": ["brinquedo", "brinquedos", "infantil", "boneca", "manicure", "pedicure", "cuticula", "esmalte", "cabelo", "barbear",
@@ -476,12 +604,20 @@ NICHOS: dict[str, dict] = {
                     "cortador de unha", "alicate de unha", "alicate de cuticula", "lixa de unha", "kit unha", "sobrancelha", "depilador",
                     "pinca", "tesoura de cabelo", "salao",
                     "maquiagem", "livro", "apostila", "curso", "software", "capa de celular", "carro de controle", "pet", "cachorro",
-                    "faca de cozinha", "utensilio", "culinaria", "cozinha", "churrasco", "alimento", "faxina", "limpeza", "galocha",
+                    "faca de cozinha", "utensilio", "culinaria", "cozinha", "churrasco", "alimento", "faxina", "galocha",
                     # carro, lavadora e peça de carro são do nicho "automotivo" (e o que é de carro não entra aqui)
                     "veicular", "veiculo", "veiculos", "carro", "carros", "pneu", "pneus", "lava jato", "lavadora", "lavadoras",
                     "hidrolavadora", "caminhonete", "auxiliar de partida", "peugeot", "renault", "fiat", "volkswagen",
                     "chevrolet", "eixo traseiro", "eixo dianteiro", "amortecedor", "oleo de motor", "polimento", "lustro"],
-        "diversidade": {"espaco": 6, "max_dia": 4, "familia_janela": 4, "familia_max": 2},
+        # "limpeza" é produto de faxina, menos escova de aço para furadeira ("Limpeza Ferrugem")
+        "excluir_regex": [r"^(?!.*\b(?:escovas? de aco|ferrugem|furadeira)\b).*\blimpeza\b"],
+        # parafusadeira/chave de impacto e jogo de soquetes são o carro-chefe de ferramenta nos grupos grandes
+        # (~11 por dia só no Achado De Carro): o teto de 4/dia por tipo segurava justamente o que mais vende
+        "diversidade": {"espaco": 4, "max_dia": 4, "familia_janela": 4, "familia_max": 3,
+                        "max_dia_por_tipo": {"furadeira": 12, "chaves": 8, "kit-ferramentas": 8, "esmerilhadeira": 6,
+                                             "soprador-macarico": 5, "alicate": 6}},
+        "campeoes": ["chave de impacto", "parafusadeira", "furadeira", "esmerilhadeira", "soquete", "soquetes", "catraca",
+                     "the black tools", "kit de ferramentas", "soprador termico", "jogo de chave", "jogo de chaves"],
         # (tipo, família, termos): o primeiro que casar vale; serve para não postar o mesmo TIPO de produto em sequência
         "tipos": [
             ("serra-manual", "manuais", ["serrote", "arco de serra", "serra manual"]),
@@ -528,14 +664,26 @@ NICHOS: dict[str, dict] = {
     },
     "moto": {
         "emoji": "🏍️", "nome": "Moto",
-        "ml": {"MLB1771": "Acessórios de Motos", "MLB243551": "Peças de Motos", "MLB458209": "Motos (acessórios)"},
-        "ml_buscas": ["capacete", "baú moto", "capa de chuva motoqueiro", "intercomunicador capacete", "escapamento moto"],
-        "amazon_buscas": ["capacete moto", "baú moto"],
-        "shopee": ["capacete moto", "baú moto", "escapamento moto"],
-        "termos": ["moto", "motos", "motocicleta", "capacete", "motoqueiro", "motoboy", "carenagem", "paralama", "cg", "titan",
-                   "bros", "biz", "pcx", "xre", "crf", "cbx", "ybr", "xtz", "nxr", "yamaha", "suzuki", "kawasaki", "motocross",
-                   "bau moto", "top case", "viseira", "intercomunicador"],
-        "excluir": ["brinquedo", "livro", "carro de controle"],
+        # sem "Peças de Motos" (MLB243551): só traz peça de um modelo (pedal da Biz, rabeta da CG 160)
+        "ml": {"MLB1771": "Acessórios de Motos", "MLB458209": "Motos (acessórios)"},
+        "ml_buscas": ["capacete", "baú moto", "capa de chuva motoqueiro", "intercomunicador capacete", "escapamento moto",
+                      # o que o Achado De Carro #392 posta de moto (12/2026)
+                      "capacete pro tork", "capacete fechado", "bauleto 45 litros", "bateria moto", "fone bluetooth capacete",
+                      "suporte de capacete", "alforge moto", "jaqueta motociclista", "luva motociclista",
+                      "selante pneu moto", "higienizador capacete", "suporte celular moto", "trava disco moto"],
+        "amazon_buscas": ["capacete moto", "baú moto", "capa de chuva motoqueiro", "intercomunicador moto"],
+        "shopee": ["capacete moto", "baú moto", "escapamento moto", "capa de chuva motoqueiro", "suporte celular moto",
+                   "fone bluetooth capacete"],
+        # sem nomes de modelo (cg, titan, biz...): eles só trazem peça de um modelo, agora barrada (ESPECIFICOS). As marcas
+        # ficam: com UMA marca só o título é barrado; com várias ("para Honda, Yamaha e Mais") é acessório geral
+        "termos": ["moto", "motos", "motocicleta", "capacete", "motoqueiro", "motoboy", "honda", "yamaha", "suzuki", "kawasaki",
+                   "bau moto", "top case", "viseira", "intercomunicador", "bauleto", "alforge", "alforje", "motociclista",
+                   "capa de chuva motoqueiro", "suporte de capacete", "suporte capacete"],
+        "excluir": ["brinquedo", "livro", "carro de controle",
+                    # "moto" pega celular (Moto G) e "capacete" pega o de obra e o de bike
+                    "moto g", "motorola", "smartphone", "capinha", "capacete de seguranca", "capacete de obra",
+                    "jugular", "epi", "bike", "bicicleta", "bicicletas", "ciclismo", "ciclista", "patinete", "infantil", "moto serra", "motoserra", "motosserra"],
+        "excluir_regex": [r"^(?!.*\b(?:suporte|carregador|moto|motos|motociclista)\b).*\bcelular(?:es)?\b"] + ESPECIFICOS,
     },
     "arcondicionado": {
         "emoji": "❄️", "nome": "Ar Condicionado",
@@ -545,14 +693,19 @@ NICHOS: dict[str, dict] = {
                       "ar condicionado split 24000 btu", "ar condicionado inverter", "ar condicionado quente frio",
                       "ar condicionado lg", "ar condicionado samsung", "ar condicionado springer", "ar condicionado midea",
                       "ar condicionado electrolux", "ar condicionado philco", "ar condicionado consul", "ar condicionado elgin",
-                      "climatizador de ar", "suporte ar condicionado"],
+                      "climatizador de ar", "suporte ar condicionado",
+                      # marcas e formatos que os grupos grandes postam muito (Hellen, 12/2026)
+                      "ar condicionado split 30000 btu", "ar condicionado portatil", "ar condicionado janela",
+                      "ar condicionado tcl", "ar condicionado gree", "ar condicionado hisense", "ar condicionado agratto",
+                      "ar condicionado hq", "ar condicionado vix", "ar condicionado aufit"],
         "ml": {"MLB1646": "Ares Condicionados"},
         "ml_confiavel": True,
         "amazon_dep": {"appliances": "Eletrodomésticos"},
         "amazon_buscas": ["ar condicionado split", "ar condicionado inverter", "ar condicionado portátil",
                           "ar condicionado 9000 btu", "ar condicionado 12000 btu", "ar condicionado 18000 btu",
-                          "climatizador de ar"],
-        "shopee": ["ar condicionado", "ar condicionado split", "ar condicionado portátil", "climatizador de ar"],
+                          "climatizador de ar", "ar condicionado 24000 btu", "ar condicionado janela"],
+        "shopee": ["ar condicionado", "ar condicionado split", "ar condicionado portátil", "climatizador de ar",
+                   "ar condicionado inverter", "ar condicionado 12000 btus"],
         "termos": ["ar condicionado", "ar-condicionado", "split", "btu", "btus", "evaporadora", "condensadora",
                    "climatizador", "suporte para ar condicionado", "limpa ar condicionado"],
         "excluir": ["automotivo", "automotiva", "veicular", "veiculo", "carro", "carros", "caminhao", "onibus", "trator",
@@ -566,6 +719,14 @@ NICHOS: dict[str, dict] = {
         # catálogo pequeno: com 7 dias sem repetir o canal zerou (15, 17 e 18/10). O mesmo aparelho volta após 3 dias
         "nao_repetir_dias": 3,
         "desconto_sugerido": 10,  # ar condicionado raramente passa de 25% de desconto
+        # "Preço bom" por potência (split/hi-wall frio, em R$): abaixo disso posta mesmo com desconto pequeno
+        # (os grupos grandes postam 9k a R$ 1.578 com 8% de desconto); acima de 1,35x, não posta nem com
+        # desconto alto, que aí o "de" está inflado. Base: o que o canal postou (out-dez/2026) + Promos da Hellen.
+        # Quente/frio aceita 10% a mais; portátil tem tabela própria; janela e climatizador ficam só no desconto %.
+        "preco_referencia": {
+            "split": {9: 1700, 12: 2000, 18: 2700, 24: 3300, 30: 4800, 36: 5800},
+            "portatil": {9: 1900, 10: 1900, 12: 2100},
+        },
     },
     "ps5_gta6": {
         "emoji": "🎮", "nome": "PS5 e GTA VI",
@@ -655,12 +816,50 @@ def prioritaria(titulo: str, chaves: list[str]) -> bool:
     return False
 
 
+DIAS_CAMPEAO = 3
+
+
+def campeao(titulo: str, chaves: list[str]) -> bool:
+    """Produto campeão de venda do nicho (Vonixx, lavadora, pneu...): sai primeiro e pode repetir antes."""
+    t = _norm(titulo)
+    return any(_casa(x, t) for c in chaves for x in NICHOS.get(c, {}).get("campeoes", []))
+
+
 def preco_maximo_por_tipo(chaves: list[str]) -> dict[str, float]:
     """Teto de preço por TIPO de produto do canal (ex.: PS5 só abaixo de R$ 4.000), quando o nicho define."""
     d: dict[str, float] = {}
     for c in chaves:
         d.update(NICHOS.get(c, {}).get("preco_maximo_por_tipo", {}))
     return d
+
+
+_RE_BTU = re.compile(r"(?<![\d.,])(7|9|10|12|18|22|24|30|34|36)(?:[.,\s]?000|\s?k)(?![\d])")
+TOLERANCIA_REFERENCIA = 1.35
+ACRESCIMO_QUENTE_FRIO = 1.10
+
+
+def preco_referencia(titulo: str, chaves: list[str]) -> float | None:
+    """Preço bom de mercado para o aparelho (pela potência em BTUs), quando o nicho define uma tabela.
+    None = sem referência (outro nicho, climatizador, janela ou potência que não deu pra ler)."""
+    tabelas: dict = {}
+    for c in chaves:
+        tabelas.update(NICHOS.get(c, {}).get("preco_referencia", {}))
+    if not tabelas:
+        return None
+    t = _norm(titulo)
+    if "climatizador" in t or "janela" in t or "ventilador" in t:
+        return None
+    tabela = tabelas.get("portatil" if "portat" in t else "split")
+    m = _RE_BTU.search(t)
+    if not (tabela and m):
+        return None
+    btu = int(m.group(1))
+    ref = tabela.get(btu) or tabela.get(max((k for k in tabela if k <= btu), default=0))
+    if not ref:
+        return None
+    if "quente" in t or re.search(r"\bq ?f\b", t):  # "Q/f" vira "q f" na normalização
+        ref *= ACRESCIMO_QUENTE_FRIO
+    return ref
 
 
 def parcelamento_minimo_por_tipo(chaves: list[str]) -> dict[str, int]:
@@ -706,6 +905,8 @@ def _aceita_nicho(n: dict, t: str, categoria: str | None) -> bool:
         return True
     termos = n.get("termos")
     if not termos:
+        return True
+    if any(_casa(x, t) for x in n.get("aceitar_sozinhos", [])):
         return True
     produtos = n.get("produtos")
     if produtos and not any(_casa(x, t) for x in produtos):
@@ -825,6 +1026,13 @@ def expandir(chaves: list[str]) -> dict:
         for kw in n.get("ml_buscas", []):
             if kw not in ml_buscas:
                 ml_buscas.append(kw)
+    # buscas aprendidas com os grupos concorrentes (ofertas/aprendizado.py) vêm depois das fixas
+    from .aprendizado import buscas as aprendidas
+    for k in chaves:
+        if k not in NICHOS:
+            continue
+        for lista, campo in ((amazon_buscas, "amazon_buscas"), (shopee, "shopee"), (ml_buscas, "ml_buscas")):
+            lista += [kw for kw in aprendidas(k, campo) if kw not in lista]
     fixas = list(dict.fromkeys(kw for k in chaves for kw in NICHOS.get(k, {}).get("amazon_buscas_fixas", [])))
     return {"ml": ml, "amazon_dep": amazon_dep, "amazon_buscas": amazon_buscas, "shopee": shopee, "ml_buscas": ml_buscas,
             "amazon_fixas": fixas}
